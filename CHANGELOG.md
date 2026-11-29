@@ -18,6 +18,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
   copies the live app image, and restores both into a Debian container with
   Docker. The Dokploy installation is only read from. S3 settings are not
   copied, so the copy can't delete the live installation's backups.
+  It asks its questions in dialogs, lists the backups to choose from by date,
+  shows each step with a spinner, and ends with a summary of what was
+  restored. It can build the app from a private GitHub repository with a
+  token, which it checks first and doesn't leave in the container.
+  `DOKPLOY.md` shows how to download the script itself with a token.
 
 ## [1.2.1] - 2026-11-24
 

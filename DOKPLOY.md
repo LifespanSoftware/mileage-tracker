@@ -80,6 +80,45 @@ Use this if you'd rather manage the database as a separate Dokploy service.
 - `ADMIN_PASSWORD` is only used when the database has no users. After first sign-in it's no longer needed and can be removed from the environment.
 
 
+## A copy on Proxmox, from the Dokploy installation
+
+`scripts/proxmox/mileage-lxc-from-dokploy.sh` makes a new LXC container on a Proxmox host with everything from the Dokploy installation: users, journeys, fuel, receipts and settings. Use it to move off Dokploy, or for a test copy with real data.
+
+Run it as root on the Proxmox host. It connects to the Dokploy server over SSH as an ordinary user and runs `docker` there with sudo, asking for that user's sudo password once (a user in the `docker` group needs none). SSH itself can use a key or a password.
+
+**Get the script.** From a public repository:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/LifespanSoftware/mileage-tracker/main/scripts/proxmox/mileage-lxc-from-dokploy.sh
+```
+
+From a private repository, with a GitHub token. Make a fine-grained token (GitHub → Settings → Developer settings → Personal access tokens) with access to this repository and **Contents: Read-only**. The first line reads it without showing it or saving it in your shell history:
+
+```bash
+read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
+```
+
+```bash
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" -o mileage-lxc-from-dokploy.sh "https://api.github.com/repos/LifespanSoftware/mileage-tracker/contents/scripts/proxmox/mileage-lxc-from-dokploy.sh?ref=main"
+```
+
+**Run it:**
+
+```bash
+bash mileage-lxc-from-dokploy.sh
+```
+
+It asks its questions in dialogs: the Dokploy address and user, the sudo password, which data to start with (a fresh backup of the live database, or one of the backups listed by date), where the app comes from, and the container's settings ("Use these settings", or "Change them" for the ID, storage, bridge, IP, size and port). It shows a summary and creates nothing until you say yes. Then it works through six numbered steps with a spinner on each, and ends with the address and how many users, journeys and fuel purchases were restored. If a step fails, it shows the end of its log.
+
+By default the container gets a copy of the Docker image running on Dokploy, so it runs the same version and needs nothing from GitHub. Choose "Build it from the GitHub repository" to build from a branch instead. For a private repository it uses the `GITHUB_TOKEN` from above, or asks for one, and checks the token can read the repository before creating anything. The token is only used to download the code and is not left in the container.
+
+Everything can also be given on the command line (`--help` lists the options), and `-y` runs without questions, with `SUDO_PASSWORD` and `GITHUB_TOKEN` in the environment. `--plain` asks in the terminal instead of dialogs.
+
+- Nothing on the Dokploy server is stopped or changed.
+- `JWT_SECRET`, `TZ` and the mail settings are copied, so everyone stays signed in. S3 settings are not: the copy backs up to its own volume. If it replaces the Dokploy installation, add the S3 settings to `/opt/mileage-tracker/.env` in the container only after the old one is switched off, or each will delete the other's backups.
+- Phones need HTTPS. Put the container behind a proxy or tunnel with a domain, then set `APP_URL` and `TRUST_PROXY=true` in `.env`.
+- If sudo on the Dokploy server is set to require a terminal (`requiretty`), the script can't use it; add the user to the `docker` group instead.
+
 ## Personal report archive
 
 Users can upload past monthly PDFs (up to 3 MB) in Settings → Report archive or archive a past report directly from the report screen. Each upload is a separate snapshot. Reports use the existing S3_BUCKET, S3_PREFIX, S3_REGION, S3_ENDPOINT, S3_FORCE_PATH_STYLE, S3_SSE and AWS credentials configuration. The application needs PutObject, GetObject and DeleteObject on `<S3_PREFIX>/reports/*`. Keep the bucket private. Report keys are isolated per user and all API operations enforce ownership. Reports are not rotated by BACKUP_KEEP. Startup migration creates report_archives metadata, which is included in database dumps; S3 objects themselves need bucket-level backup/versioning if required. Restoring older metadata may omit newer archive records. Deletes use S3 DeleteObject; bucket versioning/lifecycle policies determine retention of previous versions.

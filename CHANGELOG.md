@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-11-29
+
+### Added
+
+- `scripts/proxmox/mileage-lxc-from-dokploy.sh`: run on a Proxmox host to make
+  a new LXC container running Mileage Tracker from the Dokploy installation.
+  It signs in to the Dokploy server over SSH as an ordinary user, using sudo
+  with that user's password, takes a fresh backup (or copies an existing one),
+  copies the live app image, and restores both into a Debian container with
+  Docker. The Dokploy installation is only read from. S3 settings are not
+  copied, so the copy can't delete the live installation's backups.
+  It asks its questions in dialogs, lists the backups to choose from by date,
+  shows each step with a spinner, and ends with a summary of what was
+  restored. It can build the app from a private GitHub repository with a
+  token, which it checks first and doesn't leave in the container.
+  `DOKPLOY.md` shows how to download the script itself with a token.
+
 ## [1.2.1] - 2026-11-24
 
 ### Added
@@ -167,7 +184,8 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/christopherdally/mileage-tracker/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/christopherdally/mileage-tracker/compare/v1.0.0...v1.1.0

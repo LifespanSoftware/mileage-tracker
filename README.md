@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.1-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.2-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -37,7 +37,7 @@ A self-hosted, mobile-first app for logging business mileage and producing month
 Three ways to run it, from quickest to most "real deployment":
 
 1. **[Quick start (Docker)](#quick-start-docker)** below — one `docker compose up` on your own machine or server, Postgres included.
-2. **[Dokploy](DOKPLOY.md)** — point Dokploy at this repo for a managed deployment with HTTPS and backups.
+2. **[Dokploy](DOKPLOY.md)** — point Dokploy at this repo for a managed deployment with HTTPS and backups. To move it to a Proxmox LXC container later, see [A copy on Proxmox](DOKPLOY.md#a-copy-on-proxmox-from-the-dokploy-installation).
 3. **[Development](#development)** — run the client and server directly with Node, without Docker.
 
 ## Quick start (Docker)
@@ -233,6 +233,7 @@ client/            React PWA built with esbuild
 server/test/       API tests against a real server and database (run.mjs starts them)
 e2e/               Browser test of the whole app (Playwright)
 DOKPLOY.md         Dokploy deployment guide
+scripts/proxmox/   New Proxmox LXC container restored from the Dokploy installation
 HANDOVER.md        Where the project stands, for whoever (or whichever AI session) picks it up next
 ```
 
@@ -265,7 +266,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.1"}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.2"}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

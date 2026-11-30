@@ -34,7 +34,24 @@ export const FIELDS = {
   AWS_SECRET_ACCESS_KEY: { secret: true },
   MAINTENANCE_MODE: { check: bool },
   MAINTENANCE_MESSAGE: {},
+  ALERT_EMAIL: { check: (v) => (v.split(',').every((a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.trim())) ? null : 'must be email addresses, separated by commas') },
+  FLAG_RECEIPT_SCAN: { check: bool },
+  FLAG_JOURNEY_IMPORT: { check: bool },
+  FLAG_REPORT_ARCHIVE: { check: bool },
+  FLAG_PASSWORD_RESET: { check: bool },
+  FLAG_INVITES: { check: bool },
 };
+
+// ── Feature flags: parts of the app an admin can switch off without a release. All on unless switched off. ──
+export const FEATURES = {
+  receiptScan: { key: 'FLAG_RECEIPT_SCAN', name: 'Read receipts with the camera', describe: 'On the fuel form, read the date, amount and litres from a photo of the receipt.' },
+  journeyImport: { key: 'FLAG_JOURNEY_IMPORT', name: 'Import journeys', describe: 'The Import button on Journeys, for bringing in journeys from a CSV file.' },
+  reportArchive: { key: 'FLAG_REPORT_ARCHIVE', name: 'Report archive', describe: 'Keeping past monthly report PDFs in the S3 bucket (Settings, Report archive).' },
+  passwordReset: { key: 'FLAG_PASSWORD_RESET', name: '"Forgot your password?"', describe: 'Password reset by email from the sign-in screen. Also needs email set up.' },
+  invites: { key: 'FLAG_INVITES', name: 'Invite by email', describe: 'Adding people by emailing them a link to choose their own password. Also needs email set up.' },
+};
+export const feature = (name) => setting(FEATURES[name].key) !== 'false';
+export const features = () => Object.fromEntries(Object.keys(FEATURES).map((n) => [n, feature(n)]));
 
 function key() {
   const base = process.env.SETTINGS_KEY || process.env.JWT_SECRET || '';

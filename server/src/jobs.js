@@ -3,14 +3,56 @@
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { logError } from './errors.js';
-import { runBackup, backupSchedule, nextBackupAt, warnAboutBackupTime, exclusive } from './backup.js';
-import { onSettingsChange } from './settings.js';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import { runBackup, backupSchedule, nextBackupAt, warnAboutBackupTime, exclusive, BACKUP_DIR } from './backup.js';
+import { onSettingsChange, unreadableSecrets, keySource } from './settings.js';
+import { raiseAlert } from './alerts.js';
+import { updateStatus } from './updates.js';
 import { SESSION_DAYS } from './auth.js';
 
-const DAY = 24 * 3600 * 1000;
+const HOUR = 3600 * 1000;
+const DAY = 24 * HOUR;
 const KEEP_RUNS = 50;
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
+
+/** The hourly health check: raises an alert for each problem it finds. Returns what it found. */
+async function healthCheck() {
+  const found = [];
+  try {
+    const s = await fsp.statfs(fs.existsSync(BACKUP_DIR) ? BACKUP_DIR : '/');
+    const free = s.bavail * s.bsize;
+    const total = s.blocks * s.bsize;
+    if (total && (free < 1024 ** 3 || free / total < 0.1)) {
+      found.push('disk nearly full');
+      await raiseAlert({ key: 'disk', level: free < 256 * 1024 ** 2 ? 'error' : 'warn', title: 'Disk nearly full', detail: `${gb(free)} free of ${gb(total)} where backups are kept.`, page: 'status' });
+    }
+  } catch { /* no disk figures on this system */ }
+  if (backupSchedule() !== 'off') {
+    const { rows: [b] } = await query("SELECT max(created_at) AS last FROM backups WHERE status='ok'");
+    if (!b.last || Date.now() - new Date(b.last) > 36 * HOUR) {
+      found.push('backup overdue');
+      await raiseAlert({ key: 'backup-overdue', level: 'warn', title: b.last ? 'No backup for over a day' : 'No backup has been made yet', detail: 'Check Scheduled jobs and the error log, or run one from Backups.', page: 'backups' });
+    }
+  }
+  const unreadable = unreadableSecrets();
+  if (unreadable.length) {
+    found.push('unreadable keys');
+    await raiseAlert({ key: 'unreadable-secrets', level: 'error', title: "Saved keys can't be read", detail: `${unreadable.join(', ')}: ${keySource()} has changed. Enter them again on Site settings.`, page: 'site-settings' });
+  }
+  const u = await updateStatus();
+  if (u.present && u.available) {
+    found.push(`version ${u.latest.version} available`);
+    await raiseAlert({ key: `update:${u.latest.version}`, level: 'info', title: `Version ${u.latest.version} is available`, detail: 'Update from the Status page, or let it install itself (Site settings, Updates).', page: 'status' });
+  }
+  if (u.present && u.lastUpdate?.at && !u.lastUpdate.ok) {
+    await raiseAlert({ key: `update-failed:${u.lastUpdate.at}`, level: 'error', title: 'An update failed', detail: u.lastUpdate.message, page: 'status' });
+  }
+  return found.length ? `Found: ${found.join(', ')}` : 'All fine';
+}
 
 export const JOBS = [
   {
@@ -27,6 +69,14 @@ export const JOBS = [
         return `${results[0].filename} saved to ${results.map((r) => r.target).join(' and ')}`;
       });
     },
+  },
+  {
+    id: 'health-check',
+    name: 'Health check',
+    describe: 'Every hour, looks for a nearly full disk, an overdue backup and saved keys that can\'t be read, and raises an alert for each.',
+    schedule: () => 'hourly',
+    nextAfter: (now) => new Date(now.getTime() + HOUR),
+    run: () => healthCheck(),
   },
   {
     id: 'receipt-tidy',

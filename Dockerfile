@@ -14,7 +14,7 @@ FROM node:22-alpine
 # pg_dump/pg_restore must be the same major version as your PostgreSQL server (or newer).
 # Dokploy: set the build argument PG_CLIENT_VERSION=17 if your database is Postgres 17.
 ARG PG_CLIENT_VERSION=16
-RUN apk add --no-cache "postgresql${PG_CLIENT_VERSION}-client" tzdata wget
+RUN apk add --no-cache "postgresql${PG_CLIENT_VERSION}-client" tzdata wget samba-client
 WORKDIR /app
 COPY server/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund

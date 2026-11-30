@@ -7,7 +7,7 @@ import { HttpError, createRouter, sendFile, sendBytes } from './http.js';
 import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js';
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
 import { mailConfigured, appUrl, sendMail } from './mail.js';
-import { maintenanceOn, maintenanceMessage } from './settings.js';
+import { maintenanceOn, maintenanceMessage, feature, features } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
 import {
@@ -15,7 +15,7 @@ import {
 } from './auth.js';
 import {
   runBackup, restoreBackup, fetchBackupFile, defaultTargets, s3Configured, BACKUP_DIR, backupSchedule,
-  getKeep, setKeep, pruneBackups, MAX_KEEP, deleteBackupFile, exclusive,
+  getKeep, setKeep, pruneBackups, MAX_KEEP, deleteBackupFile, exclusive, TARGETS, smbConfigured,
 } from './backup.js';
 
 export const api = createRouter();
@@ -93,7 +93,7 @@ api.post('/api/auth/login', async (req) => {
 
 /** What the sign-in screen can offer on this server. */
 api.get('/api/auth/options', async () => ({
-  passwordReset: mailConfigured(),
+  passwordReset: mailConfigured() && feature('passwordReset'),
   maintenance: maintenanceOn() ? maintenanceMessage() : null,
 }));
 
@@ -101,7 +101,7 @@ api.get('/api/auth/options', async () => ({
 // Only for accounts whose username is an email address. The reply never says whether the account exists.
 
 api.post('/api/auth/forgot', async ({ body, ip }) => {
-  if (!mailConfigured()) throw new HttpError(404, "Password reset by email isn't set up on this server. Ask your administrator.");
+  if (!mailConfigured() || !feature('passwordReset')) throw new HttpError(404, "Password reset by email isn't set up on this server. Ask your administrator.");
   await limitAttempts(`forgot:${ip}`, RESET_IP_LIMIT);
   const username = str(body.username, 100).trim().toLowerCase();
   const { rows } = await query('SELECT * FROM users WHERE username = $1 AND is_active', [username]);
@@ -129,20 +129,25 @@ api.post('/api/auth/reset', async ({ body, ip }) => {
   const user = await withTx(async (c) => {
     const { rows } = await c.query(
       `DELETE FROM password_resets r USING users u
-       WHERE r.token_hash=$1 AND r.expires_at > now() AND u.id = r.user_id AND u.is_active RETURNING u.*`, [sha256(body.token)]);
-    if (!rows[0]) throw new HttpError(400, 'That reset link has expired or already been used. Ask for a new one.');
+       WHERE r.token_hash=$1 AND r.expires_at > now() AND u.id = r.user_id AND u.is_active RETURNING u.*, r.purpose`, [sha256(body.token)]);
+    if (!rows[0]) {
+      throw new HttpError(400, body.invite
+        ? 'That invite link has expired or already been used. Ask your administrator to send a new one.'
+        : 'That reset link has expired or already been used. Ask for a new one.');
+    }
     // Any other outstanding links stop working too, and every device is signed out.
     await c.query('DELETE FROM password_resets WHERE user_id=$1', [rows[0].id]);
     await c.query(
-      `UPDATE users SET password_hash=$1, token_version=token_version+1, must_change_password=false, updated_at=now() WHERE id=$2`,
+      `UPDATE users SET password_hash=$1, token_version=token_version+1, must_change_password=false, invited_at=NULL, updated_at=now() WHERE id=$2`,
       [await hashPassword(String(body.newPassword)), rows[0].id]);
     return rows[0];
   });
-  await audit(user, 'auth.password_reset', { target: user.username, ip });
-  return { ok: true };
+  const invite = user.purpose === 'invite';
+  await audit(user, invite ? 'auth.invite_accepted' : 'auth.password_reset', { target: user.username, ip });
+  return { ok: true, invite, username: invite ? user.username : undefined };
 });
 
-api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)) }));
+api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)), features: features() }));
 
 api.put('/api/auth/me', async (req) => {
   const me = await authenticate(req);
@@ -319,6 +324,71 @@ api.post('/api/users', async (req) => {
   }
 });
 
+// ───────────────────────── Invite by email ─────────────────────────
+
+const INVITE_DAYS = 7;
+
+/** Email someone a link to choose their password. Any earlier link for them stops working. */
+async function sendInvite(user, admin) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await query("DELETE FROM password_resets WHERE user_id=$1 AND purpose='invite'", [user.id]);
+  await query(`INSERT INTO password_resets (token_hash, user_id, expires_at, purpose) VALUES ($1,$2, now() + make_interval(days => $3), 'invite')`,
+    [sha256(token), user.id, INVITE_DAYS]);
+  await sendMail({
+    to: user.username,
+    subject: 'You have been invited to Mileage Tracker',
+    text: `${admin.display_name || admin.username} has set up a Mileage Tracker account for you, to log business mileage and fuel and make claim PDFs.\n\n`
+      + `Choose your password here (the link works once, for ${INVITE_DAYS} days):\n${appUrl()}/#invite?token=${token}\n\n`
+      + `You then sign in as ${user.username}. On a phone, use Add to Home Screen to install the app.\n`,
+  });
+}
+const needInvites = () => {
+  if (!feature('invites')) throw new HttpError(404, 'Invite by email is switched off on this server');
+  if (!mailConfigured()) throw new HttpError(400, 'Set up email first (Settings, Site settings): invites are sent by email');
+};
+
+api.post('/api/users/invite', async (req) => {
+  const me = await authenticateAdmin(req);
+  needInvites();
+  const b = req.body;
+  const username = str(b.username, 100).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username) || !USERNAME_RE.test(username)) throw new HttpError(400, 'Enter their email address');
+  let user;
+  try {
+    const vehicle = str(b.vehicle).trim();
+    user = await withTx(async (c) => {
+      // A random password nobody knows: the account can't be signed in to until the invite is accepted.
+      const { rows } = await c.query(
+        `INSERT INTO users (username, display_name, password_hash, is_admin, vehicle, must_change_password, invited_at)
+         VALUES ($1,$2,$3,$4,$5,false,now()) RETURNING *`,
+        [username, str(b.displayName) || username, await hashPassword(crypto.randomBytes(24).toString('hex')), !!b.isAdmin, vehicle]);
+      if (vehicle) await c.query('INSERT INTO vehicles (id, user_id, name, client_updated_at) VALUES ($1,$2,$3,now())', [randomUUID(), rows[0].id, vehicle]);
+      return rows[0];
+    });
+  } catch (e) {
+    if (e.code === '23505') throw new HttpError(409, 'There is already an account with that email address');
+    throw e;
+  }
+  try {
+    await sendInvite(user, me);
+  } catch (e) {
+    await audit(me, 'user.invite', { target: user.username, detail: { admin: user.is_admin, emailed: false }, ip: req.ip });
+    throw new HttpError(502, `The account was made, but the invite couldn't be sent: ${e.message}. Try Send the invite again.`);
+  }
+  await audit(me, 'user.invite', { target: user.username, detail: { admin: user.is_admin, emailed: true }, ip: req.ip });
+  return { status: 201, body: { user: publicUser(user) } };
+});
+
+api.post('/api/users/:id/invite', async (req) => {
+  const me = await authenticateAdmin(req);
+  needInvites();
+  const u = await findUser(req.params.id);
+  if (!u.invited_at) throw new HttpError(400, `${u.username} has already accepted their invite`);
+  try { await sendInvite(u, me); } catch (e) { throw new HttpError(502, `The invite couldn't be sent: ${e.message}`); }
+  await audit(me, 'user.invite_resent', { target: u.username, ip: req.ip });
+  return { ok: true };
+});
+
 api.patch('/api/users/:id', async (req) => {
   const me = await authenticateAdmin(req);
   const u = await findUser(req.params.id);
@@ -344,6 +414,7 @@ api.patch('/api/users/:id', async (req) => {
   const { rows } = await query(
     `UPDATE users SET display_name=$1, vehicle=$2, is_admin=$3, is_active=$4, password_hash=$5,
        token_version=token_version+$6, must_change_password = must_change_password OR $8,
+       invited_at = CASE WHEN $5 <> password_hash THEN NULL ELSE invited_at END,
        totp_enabled = totp_enabled AND NOT $9, totp_secret = CASE WHEN $9 THEN NULL ELSE totp_secret END,
        recovery_codes = CASE WHEN $9 THEN '[]'::jsonb ELSE recovery_codes END,
        updated_at=now() WHERE id=$7 RETURNING *`,
@@ -639,7 +710,7 @@ api.get('/api/backups', async (req) => {
   const { rows } = await query('SELECT * FROM backups ORDER BY created_at DESC, id DESC LIMIT 100');
   return {
     config: {
-      defaultTargets: defaultTargets(), s3: s3Configured(), localDir: BACKUP_DIR,
+      defaultTargets: defaultTargets(), s3: s3Configured(), smb: smbConfigured(), localDir: BACKUP_DIR,
       schedule: backupSchedule(), keep: await getKeep(), maxKeep: MAX_KEEP,
     },
     backups: rows.map((b) => ({
@@ -666,7 +737,7 @@ api.put('/api/backups/settings', async (req) => {
 
 api.post('/api/backups', async (req) => {
   const me = await authenticateAdmin(req);
-  let targets = Array.isArray(req.body.targets) ? req.body.targets.filter((t) => t === 'local' || t === 's3') : [];
+  let targets = Array.isArray(req.body.targets) ? req.body.targets.filter((t) => TARGETS.includes(t)) : [];
   if (!targets.length) targets = defaultTargets();
   return exclusive(async () => {
     const results = await runBackup({ targets, createdBy: me.username });
@@ -736,15 +807,20 @@ api.get('/api/audit', async (req) => {
   return { entries: rows.slice(0, 100).map((r) => ({ ...r, id: Number(r.id) })), more: rows.length > 100 };
 });
 
+const archiveSwitchedOn = () => {
+  if (!feature('reportArchive')) throw new HttpError(404, 'The report archive is switched off on this server');
+};
 // Personal report archives. Authentication and ownership are required on every operation.
 const archiveMonthNow = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit' }).format(new Date());
 api.get('/api/report-archives', async req => {
   const me = await authenticate(req);
+  archiveSwitchedOn();
   const { rows } = await query('SELECT id, report_month AS month, filename, size_bytes AS size, created_at AS "createdAt" FROM report_archives WHERE user_id=$1 ORDER BY report_month DESC, created_at DESC', [me.id]);
   return { configured: s3Configured(), reports: rows };
 });
 api.post('/api/report-archives', async req => {
   const me = await authenticate(req);
+  archiveSwitchedOn();
   if (!s3Configured()) throw new HttpError(503, 'S3 report storage is not configured');
   const { data, month, filename } = validateReportUpload(req.body, archiveMonthNow());
   const id = randomUUID();
@@ -757,6 +833,7 @@ api.post('/api/report-archives', async req => {
 });
 async function ownedReport(req) {
   const me = await authenticate(req);
+  archiveSwitchedOn();
   if (!UUID_RE.test(req.params.id)) throw new HttpError(404, 'Report not found');
   const { rows } = await query('SELECT * FROM report_archives WHERE id=$1 AND user_id=$2', [req.params.id, me.id]);
   if (!rows[0]) throw new HttpError(404, 'Report not found');

@@ -15,8 +15,10 @@ import { logError } from './errors.js';
 import { appUrl, mailConfigured } from './mail.js';
 import { getKeep, backupSchedule, defaultTargets, s3Configured } from './backup.js';
 import { requestChange, decideChange, changeOut } from './changes.js';
-import { needsAttention, checklist, markLine } from './admin.js';
+import { needsAttention, checklist, markLine, featureList } from './admin.js';
 import { listJobs } from './jobs.js';
+import { alertOut } from './alerts.js';
+import { updateStatus } from './updates.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
@@ -285,6 +287,8 @@ const TOOLS = [
       return {
         version: VERSION, connectedAs: conn.label,
         needsAttention: await needsAttention(),
+        features: Object.fromEntries(featureList().map((f) => [f.name, f.on])),
+        updates: await (async () => { const u = await updateStatus(); return u.present ? { latest: u.latest, available: u.available, lastUpdate: u.lastUpdate, mode: u.mode } : 'no updater on this server'; })(),
         users: { total: counts.users, canSignIn: counts.active_users },
         journeys: { total: counts.journeys, latest: counts.latest_journey }, fuelPurchases: counts.fuel_purchases,
         backups: {
@@ -404,6 +408,25 @@ const TOOLS = [
     async run({ version, line, result, note }, conn) {
       return { saved: await markLine({ version, line: Number(line), result, note, checker: 'claude', by: conn.label }) };
     },
+  },
+  {
+    name: 'alerts', readOnly: true,
+    description: 'The alerts admins get on the bell in Settings (and by email): new or returning errors, a nearly full disk, an overdue backup, unreadable saved keys and updates. Newest first.',
+    inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Default 30.' } }),
+    async run({ limit = 30 }) {
+      const { rows } = await query('SELECT * FROM alerts ORDER BY id DESC LIMIT $1', [Math.min(100, Math.max(1, Number(limit) || 30))]);
+      return { alerts: rows.map(alertOut) };
+    },
+  },
+  {
+    name: 'request_update', change: 'install_update',
+    description: 'Ask for the newest version to be installed (see updates in app_status). A database backup is taken first and it rolls back by itself if the new version does not start. Nothing happens until an admin approves the request in the app.',
+    inputSchema: obj({ reason: REASON }, ['reason']),
+  },
+  {
+    name: 'request_feature_flag', change: 'set_feature_flag',
+    description: 'Ask to switch a feature of the app on or off (see features in app_status): receiptScan, journeyImport, reportArchive, passwordReset, invites. Nothing happens until an admin approves the request in the app.',
+    inputSchema: obj({ feature: { type: 'string', enum: ['receiptScan', 'journeyImport', 'reportArchive', 'passwordReset', 'invites'] }, on: { type: 'boolean' }, reason: REASON }, ['feature', 'on', 'reason']),
   },
   {
     name: 'request_backup', change: 'run_backup',

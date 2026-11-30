@@ -17,6 +17,8 @@ import { ConnectorScreen } from './screens/Connector.jsx';
 import { StatusScreen, ErrorLogScreen, JobsScreen, ChecklistScreen } from './screens/Status.jsx';
 import { ChangelogScreen } from './screens/Changelog.jsx';
 import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
+import { AlertsScreen, FeaturesScreen } from './screens/Alerts.jsx';
+import { setFeatures, useFeature } from './features.js';
 
 const TABS = [
   { id: 'log', label: 'Log', icon: 'log' },
@@ -29,11 +31,16 @@ const TABS = [
 const SUBPAGES = {
   users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more',
   status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more', 'site-settings': 'more',
+  alerts: 'more', features: 'more',
 };
 // Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
 const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog'];
 // A password reset link from an email: #reset?token=…
-const resetTokenInUrl = () => (location.hash.startsWith('#reset?') ? new URLSearchParams(location.hash.slice(7)).get('token') : null);
+// …or an invite from an administrator: #invite?token=…
+const resetTokenInUrl = () => {
+  const m = /^#(reset|invite)\?(.*)$/.exec(location.hash);
+  return m ? { token: new URLSearchParams(m[2]).get('token'), invite: m[1] === 'invite' } : null;
+};
 
 function useRoute() {
   const read = () => (location.hash.slice(1) || 'log');
@@ -67,7 +74,7 @@ export function App() {
       setReady(true);
       startAutoSync();
       // Refresh profile in the background; offline is fine.
-      api('GET', '/auth/me').then(({ user: u }) => { session.save(null, u); setUser(u); }).catch(() => {});
+      api('GET', '/auth/me').then(({ user: u, features }) => { session.save(null, u); setUser(u); setFeatures(features); }).catch(() => {});
     })();
     return () => { cancelled = true; stopAutoSync(); };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,7 +96,7 @@ export function App() {
   if (resetToken) {
     return (
       <ToastProvider>
-        <ResetPassword token={resetToken} onDone={() => { location.hash = ''; }} />
+        <ResetPassword token={resetToken.token} invite={resetToken.invite} onDone={() => { location.hash = ''; }} />
       </ToastProvider>
     );
   }
@@ -126,6 +133,7 @@ function Shell({ user, setUser, signOut }) {
   const { meta, pending } = useStore();
   const status = useSyncStatus();
   // Admins still use the server in maintenance mode, so remind them it's on.
+  const archiveOn = useFeature('reportArchive');
   const [maintenance, setMaintenance] = useState(null);
   useEffect(() => {
     if (!user.isAdmin) return undefined;
@@ -148,7 +156,7 @@ function Shell({ user, setUser, signOut }) {
       <SyncBar status={status} pending={pending} />
       <main id="main">
         <CutoffReminders />
-        {page === 'report-archive' && <ReportArchiveScreen back={() => go('more')} />}
+        {page === 'report-archive' && archiveOn && <ReportArchiveScreen back={() => go('more')} />}
         {page === 'company-dates' && <CompanyDatesScreen key={rawRoute} back={() => { const source = new URLSearchParams(rawRoute.split('?')[1] || '').get('back'); go(['report', 'fuel'].includes(source) ? source : 'more'); }} />}
         {page === 'log' && <LogScreen claimStartDay={claimStartDay} />}
         {page === 'trips' && <TripsScreen />}
@@ -166,6 +174,8 @@ function Shell({ user, setUser, signOut }) {
         {page === 'checklist' && <ChecklistScreen back={() => go('more')} />}
         {page === 'changelog' && <ChangelogScreen back={() => go('more')} />}
         {page === 'site-settings' && <SiteSettingsScreen me={user} back={() => go('more')} />}
+        {page === 'alerts' && <AlertsScreen back={() => go('more')} />}
+        {page === 'features' && <FeaturesScreen back={() => go('more')} />}
       </main>
       <nav className="tabbar" aria-label="Main">
         {TABS.map((t) => (
@@ -307,7 +317,7 @@ function ForgotPassword({ username: initial, onBack }) {
 }
 
 /** Opened from the link in a reset email. */
-function ResetPassword({ token, onDone }) {
+function ResetPassword({ token, invite, onDone }) {
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
   const [error, setError] = useState(null);
@@ -321,8 +331,8 @@ function ResetPassword({ token, onDone }) {
     if (next !== again) return setError("The two passwords don't match");
     setBusy(true);
     try {
-      await api('POST', '/auth/reset', { token, newPassword: next });
-      setDone(true);
+      const r = await api('POST', '/auth/reset', { token, newPassword: next, invite });
+      setDone(r?.username || true);
     } catch (err) {
       setError(err instanceof OfflineError ? 'Connect to the internet to set your password' : err.message);
     } finally {
@@ -332,10 +342,11 @@ function ResetPassword({ token, onDone }) {
 
   return (
     <main className="login">
-      <h1>Choose a new password</h1>
+      <h1>{invite ? 'Welcome to Mileage Tracker' : 'Choose a new password'}</h1>
+      {invite && !done && <p className="muted">You've been invited. Choose a password to finish setting up your account.</p>}
       {done ? (
         <>
-          <p className="notice">Your password has been changed and other devices have been signed out.</p>
+          <p className="notice">{invite ? `Your account is ready. Sign in as ${typeof done === 'string' ? done : 'your email address'} with the password you chose.` : 'Your password has been changed and other devices have been signed out.'}</p>
           <button type="button" className="btn btn-primary btn-block" onClick={onDone}>Sign in</button>
         </>
       ) : (

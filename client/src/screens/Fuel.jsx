@@ -8,6 +8,7 @@ import { buildReport, fuelSummary, pencePerLitre } from '../calc.js';
 import { OfflineError } from '../api.js';
 import { Empty, Field, SearchBox, Sheet, parseNum, useToast } from '../ui.jsx';
 import { fuelText, searchList } from '../search.js';
+import { useFeature } from '../features.js';
 import { fmtDate, fmtPounds, monthName, today, uuid, plural } from '../util.js';
 import { VehicleField } from '../VehicleField.jsx';
 import { defaultVehicleId, vehicleName } from '../vehicles.js';
@@ -71,6 +72,7 @@ export function ReceiptViewer({ open, onClose }) {
 }
 
 export function FuelForm({ purchase, onDone }) {
+  const scanOn = useFeature('receiptScan');
   const toast = useToast();
   const { liveTrips, liveFuel, liveVehicles } = useStore();
   const [picked, setPicked] = useState(undefined);
@@ -190,7 +192,7 @@ export function FuelForm({ purchase, onDone }) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <section className="panel">
+      {scanOn && <section className="panel">
         <h2 className="panel-title">Scan a paid fuel receipt</h2>
         <p className="field-hint">Take a photo or upload a picture to read the date, amount paid, litres and retailer. Review the suggestions before using them. You can edit every field. The scanner downloads from this app the first time you use it (about 7 MB); text recognition runs on your device.</p>
         <div className="btn-row wrap">
@@ -200,7 +202,7 @@ export function FuelForm({ purchase, onDone }) {
         <input ref={scanCameraRef} type="file" accept="image/*" capture="environment" hidden onChange={onScan} />
         <input ref={scanRef} type="file" accept="image/*" hidden onChange={onScan} />
         {scanStatus && <p role="status" aria-live="polite">{scanStatus}</p>}
-      </section>
+      </section>}
       <EntryPeriod date={date} kind="fuel" />
       <VehicleField value={vehicleId} onChange={setPicked} />
       <div className="row-2">

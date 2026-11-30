@@ -17,8 +17,10 @@
 #      Postgres of the same major version, and starts the app on port 3000.
 #
 # The Dokploy installation is only read from: nothing there is stopped or changed.
-# S3 settings are NOT copied, so the new copy can never delete the live installation's
-# backups ("Backups to keep" prunes the bucket). It backs up to its own local volume.
+# S3 settings are NOT copied (neither the environment variables nor S3 settings saved on Site settings),
+# so the new copy can never delete the live installation's backups ("Backups to keep" prunes the
+# bucket). It backs up to its own local volume. Maintenance mode and the site address saved on Site
+# settings aren't copied either, and the backup history (which lists the old server's files) is cleared.
 #
 # Getting this script from a private repository (the token is read without echoing it):
 #   read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
@@ -58,10 +60,13 @@ APP_PORT=${APP_PORT:-3000}
 APP_URL=${APP_URL:-}
 TRUST_PROXY=${TRUST_PROXY:-false}
 ASSUME_YES=${ASSUME_YES:-0}
+UPDATER=${UPDATER:-}                 # yes | no: install the updater (scripts/proxmox/mileage-update.sh)
+ADD_UPDATER=${ADD_UPDATER:-}         # a container ID: only add the updater to it
 UI=${UI:-auto}                        # auto (dialogs when possible) | plain
 
 # Settings copied from the live app. JWT_SECRET keeps everyone signed in.
-COPY_VARS=(JWT_SECRET TZ SESSION_DAYS BACKUP_TIME SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM)
+# SETTINGS_KEY (if set) decrypts the passwords saved on Site settings, which come across in the database.
+COPY_VARS=(JWT_SECRET SETTINGS_KEY TZ SESSION_DAYS BACKUP_TIME SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM)
 
 usage() {
   cat <<'EOF'
@@ -104,6 +109,12 @@ New container
   The sudo password and GitHub token are asked for without echoing them. For unattended
   runs give them as SUDO_PASSWORD and GITHUB_TOKEN in the environment.
 
+Updates
+  --no-updater            Don't install the updater                    [UPDATER=no]
+  --add-updater CTID      Only add the updater to a container this script made earlier, e.g. 105.
+                          Uses --repo, --branch and a token as above. Then the app can check for
+                          and install new versions itself (Settings, Status).
+
   --plain                 Ask in the terminal instead of dialogs      [UI=plain]
   -y, --yes               Don't ask; use defaults for anything not given [ASSUME_YES=1]
 EOF
@@ -138,6 +149,8 @@ while [[ $# -gt 0 ]]; do
     --app-url) APP_URL=$2; shift ;;
     --trust-proxy) TRUST_PROXY=true ;;
     --plain) UI=plain ;;
+    --no-updater) UPDATER=no ;;
+    --add-updater) ADD_UPDATER=$2; shift ;;
     -y|--yes) ASSUME_YES=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
@@ -186,6 +199,15 @@ die()  {
   exit 1
 }
 
+# A box sized to its (plain ASCII) lines, so it lines up in any locale.
+box() {
+  local w=0 l rule
+  for l in "$@"; do if [[ ${#l} -gt $w ]]; then w=${#l}; fi; done
+  rule=$(printf '%*s' $((w + 4)) '' | sed 's/ /─/g')
+  printf '\n  %s╭%s╮%s\n' "$G" "$rule" "$N"
+  for l in "$@"; do printf '  %s│%s  %s%*s  %s│%s\n' "$G" "$N" "$B$l$N" $((w - ${#l})) '' "$G" "$N"; done
+  printf '  %s╰%s╯%s\n' "$G" "$rule" "$N"
+}
 # run "message" command...: the command's output goes to the log while a spinner turns.
 # Set SPIN_FILE to show a file's size growing (for downloads).
 run() {
@@ -299,7 +321,7 @@ trap cleanup EXIT
 trap 'die "Stopped unexpectedly at line $LINENO."' ERR
 
 banner
-if [[ $UI == dialog ]]; then
+if [[ $UI == dialog && -z $ADD_UPDATER ]]; then
   wt --title "Welcome" --yesno "This makes a new LXC container on this Proxmox host running Mileage Tracker, \
 with all the data from your Dokploy installation.\n\n\
  • It signs in to the Dokploy server over SSH as an ordinary user and uses sudo there.\n\
@@ -308,56 +330,124 @@ with all the data from your Dokploy installation.\n\n\
 fi
 
 # ── 1. Where the app comes from ──
-step "The app"
-choose APP_SOURCE "Where should the new container get the app from?" image \
-  image "Copy the image running on Dokploy (same version, no GitHub needed)" \
-  git   "Build it from the GitHub repository (can be private, with a token)"
-if [[ $APP_SOURCE == git ]]; then
-  ask REPO "Repository to build from" "$REPO"
-  ask BRANCH "Branch" "$BRANCH"
+# GitHub: the repository's address, and a token if it's private. Used to build from GitHub and by the updater.
+GH_SLUG=''
+# The token goes to curl in a file, so it never shows in the process list.
+gh_api() { # gh_api PATH: prints the HTTP status
+  local auth=()
+  if [[ -n $GITHUB_TOKEN ]]; then
+    printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$WORK/gh-header"
+    auth=(-H "@$WORK/gh-header")
+  fi
+  curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1"
+}
+github_access() { # github_access WHY: check the repository and branch can be read, asking for a token if needed
   GH_SLUG=''
   if [[ $REPO =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$ ]]; then
     GH_SLUG=${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}
   fi
-  # The token goes to curl in a file, so it never shows in the process list.
-  gh_api() { # gh_api PATH: prints the HTTP status
-    local auth=()
-    if [[ -n $GITHUB_TOKEN ]]; then
-      printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$WORK/gh-header"
-      auth=(-H "@$WORK/gh-header")
-    fi
-    curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$1"
-  }
-  if [[ -n $GH_SLUG ]]; then
-    # A public repository answers without a token; a private one says 404 until it has one.
-    code=$(GITHUB_TOKEN='' gh_api "$GH_SLUG")
-    if [[ $code != 200 && -z $GITHUB_TOKEN ]]; then
-      info "$GH_SLUG is private (or not found): a token is needed."
-      if [[ $UI == dialog ]]; then
-        wt --title "GitHub token" --msgbox "$GH_SLUG looks private, so a GitHub token is needed to download it.\n\n\
-Make a fine-grained token at github.com → Settings → Developer settings → Personal access tokens, \
-with access to this one repository and \"Contents: Read-only\".\n\n\
-It is used only to download the code. It isn't saved in the container." 16 76
-      fi
-      ask_secret GITHUB_TOKEN "GitHub token for $GH_SLUG"
-    fi
-    if [[ -n $GITHUB_TOKEN ]]; then
-      code=$(gh_api "$GH_SLUG")
-      [[ $code == 200 ]] || die "GitHub didn't accept the token for $GH_SLUG (HTTP $code). Check it can read this repository."
-      ok "The token can read $GH_SLUG"
-    else
-      ok "$GH_SLUG is public"
-    fi
-    code=$(gh_api "$GH_SLUG/branches/$BRANCH")
-    [[ $code == 200 ]] || die "There is no branch \"$BRANCH\" in $GH_SLUG."
-  elif [[ -n $GITHUB_TOKEN ]]; then
-    warn "The token is only used for github.com repositories; $REPO will be cloned without it."
-    GITHUB_TOKEN=''
+  if [[ -z $GH_SLUG ]]; then
+    if [[ -n $GITHUB_TOKEN ]]; then warn "The token is only used for github.com repositories; $REPO will be used without it."; GITHUB_TOKEN=''; fi
+    return 0
   fi
-  ok "Building from $REPO ($BRANCH)"
-else
-  ok "Copying the live image from Dokploy"
+  # A public repository answers without a token; a private one says 404 until it has one.
+  local code; code=$(GITHUB_TOKEN='' gh_api "$GH_SLUG")
+  if [[ $code != 200 && -z $GITHUB_TOKEN ]]; then
+    info "$GH_SLUG is private (or not found): a token is needed."
+    if [[ $UI == dialog ]]; then
+      local kept=''
+      [[ $UPDATER == yes || -n $ADD_UPDATER ]] && kept='\n\nThe updater keeps it on the container, readable by root only, to check for new versions.'
+      wt --title "GitHub token" --msgbox "$GH_SLUG looks private, so a GitHub token is needed $1.\n\n\
+Make a fine-grained token at github.com → Settings → Developer settings → Personal access tokens, \
+with access to this one repository and \"Contents: Read-only\".$kept" 18 76
+    fi
+    ask_secret GITHUB_TOKEN "GitHub token for $GH_SLUG"
+  fi
+  if [[ -n $GITHUB_TOKEN ]]; then
+    code=$(gh_api "$GH_SLUG")
+    [[ $code == 200 ]] || die "GitHub didn't accept the token for $GH_SLUG (HTTP $code). Check it can read this repository."
+    ok "The token can read $GH_SLUG"
+  else
+    ok "$GH_SLUG is public"
+  fi
+  code=$(gh_api "$GH_SLUG/branches/$BRANCH")
+  [[ $code == 200 ]] || die "There is no branch \"$BRANCH\" in $GH_SLUG."
+}
+
+# The updater script: next to this one, else from GitHub.
+get_updater() { # get_updater DEST
+  local here; here=$(dirname "$(readlink -f "$0")")
+  if [[ -f $here/mileage-update.sh ]]; then cp "$here/mileage-update.sh" "$1"; return; fi
+  [[ -n $GH_SLUG ]] || { echo "mileage-update.sh isn't next to this script and $REPO isn't on GitHub."; return 1; }
+  local auth=()
+  if [[ -n $GITHUB_TOKEN ]]; then printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" >"$WORK/gh-header"; auth=(-H "@$WORK/gh-header"); fi
+  curl -fsSL "${auth[@]}" -H 'Accept: application/vnd.github.raw' -o "$1" \
+    "https://api.github.com/repos/$GH_SLUG/contents/scripts/proxmox/mileage-update.sh?ref=$BRANCH" \
+    || { echo "Couldn't download mileage-update.sh from $GH_SLUG ($BRANCH)."; return 1; }
+  head -n 1 "$1" | grep -q bash || { echo "What GitHub sent for mileage-update.sh isn't the updater."; return 1; }
+}
+
+# Put the updater on a container and run its first check.
+install_updater() { # install_updater CTID
+  local ct=$1
+  get_updater "$WORK/mileage-update.sh"
+  pct push "$ct" "$WORK/mileage-update.sh" /root/mileage-update.sh --perms 755
+  if [[ -n $GITHUB_TOKEN ]]; then
+    printf '%s' "$GITHUB_TOKEN" >"$WORK/updater-token"
+    pct exec "$ct" -- bash -c 'mkdir -p /etc/mileage-update && chmod 700 /etc/mileage-update'
+    pct push "$ct" "$WORK/updater-token" /etc/mileage-update/token --perms 600
+  fi
+  pct exec "$ct" -- env REPO="$REPO" bash /root/mileage-update.sh install
+  pct exec "$ct" -- rm -f /root/mileage-update.sh
+  pct exec "$ct" -- mileage-update check >/dev/null
+}
+
+# ── --add-updater CTID: only add the updater to a container this script made earlier ──
+if [[ -n $ADD_UPDATER ]]; then
+  TOTAL_STEPS=2
+  step "Container $ADD_UPDATER"
+  [[ $ADD_UPDATER =~ ^[0-9]+$ ]] || die "--add-updater needs a container ID"
+  [[ $(pct status "$ADD_UPDATER" 2>/dev/null) == *running* ]] || die "Container $ADD_UPDATER isn't running (pct start $ADD_UPDATER)."
+  pct exec "$ADD_UPDATER" -- test -f /opt/mileage-tracker/docker-compose.yml || die "Container $ADD_UPDATER has no /opt/mileage-tracker: it wasn't made by this script."
+  ok "Mileage Tracker found in container $ADD_UPDATER"
+  github_access "for the updater to check for new versions"
+  step "Installing the updater"
+  run "Installing the updater and checking GitHub" install_updater "$ADD_UPDATER"
+  status_json=$(pct exec "$ADD_UPDATER" -- cat /var/lib/mileage-updates/status.json)
+  latest=$(sed -n 's/.*"latest":{"version":"\([^"]*\)".*/\1/p' <<<"$status_json")
+  current=$(sed -n 's/.*"current":{"version":"\([^"]*\)".*/\1/p' <<<"$status_json")
+  gh_error=$(sed -n 's/.*"checkedAt":"[^"]*","error":"\([^"]*\)".*/\1/p' <<<"$status_json")
+  [[ -n $gh_error ]] && warn "$gh_error"
+  box "The updater is installed in container $ADD_UPDATER" "" "  Running    ${current:-?}" "  On GitHub  ${latest:-?}"
+  cat <<MSG
+
+  ${B}Next${N}
+  • To install the newest version now, run this here:
+      ${D}pct exec $ADD_UPDATER -- mileage-update update${N}
+  • From the version with updates in it, the app shows them on Settings, Status, with
+    Check now and Update now. On Site settings, Updates, choose whether it only tells you
+    about new versions or installs them itself at a set time.
+
+MSG
+  exit 0
 fi
+
+step "The app"
+choose APP_SOURCE "Where should the new container get the app from?" image \
+  image "Copy the image running on Dokploy (same version, no GitHub needed)" \
+  git   "Build it from the GitHub repository (can be private, with a token)"
+choose UPDATER "Keep it up to date from GitHub? The updater checks for new versions, which the app shows; it can also install them itself at a set time." yes \
+  yes "Yes, install the updater (recommended)" \
+  no  "No, I'll update it myself"
+if [[ $APP_SOURCE == git ]]; then
+  ask REPO "Repository to build from" "$REPO"
+  ask BRANCH "Branch" "$BRANCH"
+fi
+if [[ $APP_SOURCE == git || $UPDATER == yes ]]; then
+  github_access "to download it"
+fi
+if [[ $APP_SOURCE == git ]]; then ok "Building from $REPO ($BRANCH)"; else ok "Copying the live image from Dokploy"; fi
+if [[ $UPDATER == yes ]]; then ok "The updater will be installed"; else info "No updater: update it yourself"; fi
 
 # Only needed when something has to come from Dokploy.
 NEED_SSH=1
@@ -664,7 +754,20 @@ case $1 in
     docker compose run --rm --no-deps -T app \
       pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction \
       --dbname "postgresql://mileage:${POSTGRES_PASSWORD}@db:5432/mileage" <restore/mileage.dump
-    rm -f restore/mileage.dump ;;
+    rm -f restore/mileage.dump
+    # This is a new server. Settings saved on the old one's Site settings that are about that server
+    # come out: its address, its S3 bucket and keys (or this copy could delete the old one's backups),
+    # and maintenance mode (often on while moving). The backup history lists the old server's files, so
+    # it goes too. Email settings and everything else stay.
+    docker compose exec -T db psql -U mileage -d mileage -v ON_ERROR_STOP=1 -q -c '
+      DO $$ BEGIN
+        IF to_regclass($t$site_settings$t$) IS NOT NULL THEN
+          DELETE FROM site_settings WHERE key IN ($k$APP_URL$k$, $k$BACKUP_TARGET$k$, $k$S3_BUCKET$k$, $k$S3_REGION$k$,
+            $k$S3_ENDPOINT$k$, $k$S3_PREFIX$k$, $k$S3_FORCE_PATH_STYLE$k$, $k$S3_SSE$k$, $k$AWS_ACCESS_KEY_ID$k$,
+            $k$AWS_SECRET_ACCESS_KEY$k$, $k$MAINTENANCE_MODE$k$, $k$MAINTENANCE_MESSAGE$k$);
+        END IF;
+      END $$;
+      DELETE FROM backups;' ;;
   app)  # $2 port
     docker compose up -d app
     for i in $(seq 1 60); do
@@ -725,6 +828,7 @@ fi
 run "Starting Postgres $PG_MAJOR" in_ct db
 run "Restoring the backup" in_ct restore
 run "Starting the app" in_ct app "$APP_PORT"
+if [[ $UPDATER == yes ]]; then run "Installing the updater" install_updater "$CTID"; fi
 pct exec "$CTID" -- rm -f /opt/mileage-tracker/restore/git-auth
 
 read -r n_users n_trips n_fuel < <(pct exec "$CTID" -- cat /opt/mileage-tracker/restore/counts)
@@ -733,15 +837,6 @@ CT_IP=$(pct exec "$CTID" -- hostname -I | awk '{print $1}')
 CREATED_CT=''
 rm -f "$LOG"
 
-# A box sized to its (plain ASCII) lines, so it lines up in any locale.
-box() {
-  local w=0 l rule
-  for l in "$@"; do if [[ ${#l} -gt $w ]]; then w=${#l}; fi; done
-  rule=$(printf '%*s' $((w + 4)) '' | sed 's/ /─/g')
-  printf '\n  %s╭%s╮%s\n' "$G" "$rule" "$N"
-  for l in "$@"; do printf '  %s│%s  %s%*s  %s│%s\n' "$G" "$N" "$B$l$N" $((w - ${#l})) '' "$G" "$N"; done
-  printf '  %s╰%s╯%s\n' "$G" "$rule" "$N"
-}
 box "Done: Mileage Tracker ${VERSION:-} is running in container $CTID" \
     "" \
     "  Open      http://$CT_IP:$APP_PORT" \
@@ -755,7 +850,7 @@ cat <<EOF
     /opt/mileage-tracker/.env and run:
       ${D}pct exec $CTID -- docker compose -f /opt/mileage-tracker/docker-compose.yml up -d${N}
   • Backups go to the container's own "backups" volume. S3 was not copied, on purpose:
-    if this copy replaces the Dokploy one, add the S3 settings to .env only after the
+    if this copy replaces the Dokploy one, set S3 on Settings, Site settings only after the
     old installation is switched off, so the two never delete each other's backups.
   • Claude sessions connected to the live address keep talking to the live installation.
   • Logs: ${D}pct exec $CTID -- docker compose -f /opt/mileage-tracker/docker-compose.yml logs -f app${N}

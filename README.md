@@ -78,7 +78,7 @@ All settings are read from `.env` (see `.env.example` for the full list with def
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | for password reset emails | port `587` | Mail server for "Forgot your password?". Leave `SMTP_HOST` empty to keep that feature off |
 | `TZ` | no | `Europe/London` | Timezone for backup scheduling and timestamps |
 | `DOMAIN` | HTTPS profile only | — | Public domain for the Caddy HTTPS profile |
-| `BACKUP_TARGET` | no | `local` | `local`, `s3` or `both` |
+| `BACKUP_TARGET` | no | `local` | `local`, `s3`, `smb`, or several separated by commas (`both` means `local,s3`) |
 | `BACKUP_TIME` | no | `02:00` | Daily backup time, or `off` |
 | `BACKUP_KEEP` | no | `30` | Backups kept per location, until an admin sets the number in Settings → Backups |
 | `S3_BUCKET`, `S3_PREFIX`, `S3_REGION`, `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_SSE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | only if using S3 | — | S3 (or S3-compatible) backup storage |
@@ -133,7 +133,7 @@ Configure in `.env`:
 
 | Setting | Meaning |
 | --- | --- |
-| `BACKUP_TARGET` | `local`, `s3` or `both` |
+| `BACKUP_TARGET` | `local`, `s3`, `smb`, or several separated by commas (`both` means `local,s3`) |
 | `BACKUP_TIME` | Daily time, e.g. `02:00` (uses `TZ`). `off` to disable. |
 | `BACKUP_KEEP` | Number of backups kept in each place (oldest deleted). Only the starting value: once an admin sets "Backups to keep" in the app, that number is used instead |
 | `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 settings |
@@ -180,8 +180,12 @@ Settings → Administration has, besides Users, Backups, the Activity log and th
 - **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and the release checklist. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
 - **Error log.** Each error with how often it happened, first and last seen, what was happening (page, person, version, device) and the stack. Resolve it once it's dealt with; it comes back by itself if it happens again.
 - **Scheduled jobs.** The daily backup (at `BACKUP_TIME`) and the daily tidy-ups of unused receipt photos and expired sign-in records, with the next run, the last result, earlier runs and Run now. The tidy-ups also run when the server starts.
-- **Site settings.** The site address, email (with Send test email), where and when backups go and the S3 settings (with Test S3), and maintenance mode. A value saved here replaces the environment variable of the same name straight away, with no restart; Clear puts the environment's value back. Passwords and keys are stored encrypted (AES-256-GCM, with a key from `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again. If that key changes, saved secrets can't be read: the Status page says so and they need entering again. Site settings are kept as they are when a backup is restored.
+- **Site settings.** The site address, email (with Send test email and "Send alerts to"), where and when backups go, the S3 settings (with Test S3), an SMB share (with Test SMB), updates, and maintenance mode. A value saved here replaces the environment variable of the same name straight away, with no restart; Clear puts the environment's value back. Passwords and keys are stored encrypted (AES-256-GCM, with a key from `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again. If that key changes, saved secrets can't be read: the Status page says so and they need entering again. Site settings are kept as they are when a backup is restored.
 - **Maintenance mode** (on Site settings). Only admins can sign in and use the server; everyone else sees your message on the sign-in screen and in the app's sync bar. The app keeps working on their devices and syncs when you turn it off. `/api/health` still answers, with `"maintenance": true`. Admins see a reminder bar while it's on.
+- **SMB share as a backup place.** A Windows shared folder, a NAS or a Samba server: set the share (`//server/share`), a folder on it, and a user and password on Site settings, then choose it under "Back up to" alone or with the others. Backups on the share are kept, deleted and restored like the others. The password goes to `smbclient` in a file only the app can read.
+- **Alerts.** A bell on Settings shows new and returning errors, a nearly full disk, an overdue backup, saved keys that can't be read and updates. Anything more than news is also emailed to the addresses under "Send alerts to" on Site settings. The same alert isn't repeated while it's unread and less than a day old; an hourly health check (on Scheduled jobs) looks for the disk, backup and key problems.
+- **Feature flags.** Switch off, for everyone, reading receipts with the camera, importing journeys, the report archive, "Forgot your password?" and invites, and back on. Nothing is deleted; the server refuses the report archive, password reset and invites while they're off.
+- **Updates** (on the Status page). On a Proxmox container made by `scripts/proxmox/mileage-lxc-from-dokploy.sh`, the updater (`scripts/proxmox/mileage-update.sh`) checks GitHub every six hours. The Status page shows the running and newest versions, Check now and Update now; Site settings chooses whether it only tells you or installs new versions itself at a set time. Each update backs up the database first and goes back to the previous version by itself if the new one doesn't start. Elsewhere (Dokploy, plain docker compose) update the way that host does.
 - **Release checklist.** The `### Try it` lines under each version in `CHANGELOG.md`. Try each one after an update and mark it Pass or Fail, with a note. Press the mark again to clear it.
 
 Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
@@ -190,7 +194,7 @@ Everyone can open **What's new** from the version number at the bottom of Settin
 - **Locked out?** Create or reset an admin from the server:
   `docker compose exec app npm run create-admin -- admin 'new-password'`
   This also turns off two-step sign-in for that account.
-- **Add a person:** Settings → Users → Add user, then give them their username and password.
+- **Add a person:** Settings → Users → Invite by email sends them a link to choose their own password (it works for 7 days; Send the invite again replaces it). Or Add user, then give them their username and password.
 - **Forgotten password:** with `SMTP_HOST` and `APP_URL` set, the sign-in screen shows "Forgot your password?", which emails a link that works once for an hour. It only works for accounts whose username is an email address; for anyone else, set a new password in Settings → Users.
 - **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".
 - **Signed-in devices:** each person sees where they're signed in under Settings → Signed-in devices, and can sign out one device or all the others. Sign out on a device ends its session on the server too.
@@ -247,7 +251,10 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
   src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
   src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
-  src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode
+  src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode; feature flags
+  src/alerts.js    Admin alerts: the bell and email
+  src/updates.js   Talks to the updater on a Proxmox container through a shared folder
+scripts/proxmox/mileage-update.sh  The updater: checks GitHub, backs up, rebuilds, rolls back
   src/schema.sql   Tables; applied automatically at start
 client/            React PWA built with esbuild
   src/store.js     IndexedDB offline store

@@ -34,11 +34,13 @@ export async function setKeep(n) {
   await query(`INSERT INTO meta (key, value) VALUES ('backup_keep', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [String(clampKeep(n))]);
 }
 
-/** BACKUP_TARGET = local | s3 | both */
+export const TARGETS = ['local', 's3', 'smb'];
+/** BACKUP_TARGET: local, s3, smb or several separated by commas. "both" (from before SMB) means local and S3. */
 export function defaultTargets() {
   const t = (setting('BACKUP_TARGET') || 'local').toLowerCase();
   if (t === 'both') return ['local', 's3'];
-  return [t === 's3' ? 's3' : 'local'];
+  const list = TARGETS.filter((x) => t.split(',').map((s) => s.trim()).includes(x));
+  return list.length ? list : ['local'];
 }
 export const s3Configured = () => !!setting('S3_BUCKET');
 
@@ -81,7 +83,91 @@ export async function testS3() {
   await c.send(new m.DeleteObjectCommand({ Bucket: bucket(), Key }));
   return `Listed, wrote and deleted a test file in s3://${bucket()}/${s3Prefix()}`;
 }
-const s3Prefix = () => (setting('S3_PREFIX') ?? 'mileage-tracker/').replace(/^\/+/, '');
+// "Folder in the bucket". It always ends in / so "backups" and "backups/" are the same folder (before 1.2.3,
+// "backups" put files at the top of the bucket named "backupsmileage-…"). Empty means the top of the bucket.
+const s3Prefix = () => {
+  const p = String(setting('S3_PREFIX') ?? 'mileage-tracker/').trim().replace(/^\/+/, '');
+  return p && !p.endsWith('/') ? `${p}/` : p;
+};
+
+// ── SMB share (Windows, a NAS, Samba), through smbclient ──
+export const smbConfigured = () => !!setting('SMB_SHARE');
+const smbFolder = () => String(setting('SMB_FOLDER') ?? 'mileage-tracker').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+const smbPath = (folder, name) => [folder, name].filter(Boolean).join('/').replace(/\//g, '\\');
+const SMB_MISSING = /NT_STATUS_(OBJECT_NAME_NOT_FOUND|OBJECT_PATH_NOT_FOUND|NO_SUCH_FILE)/;
+
+/** Run smbclient commands on a share. The password goes in a credentials file only this process can read. */
+async function smb(commands, share = setting('SMB_SHARE')) {
+  if (!share) throw new HttpError(400, 'No SMB share is set (Settings, Site settings)');
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'smb-'));
+  try {
+    const args = [share, '-m', 'SMB3', '-c', commands];
+    const user = setting('SMB_USER');
+    if (user) {
+      const auth = path.join(dir, 'auth');
+      const domain = setting('SMB_DOMAIN');
+      await fsp.writeFile(auth, `username = ${user}\npassword = ${setting('SMB_PASSWORD') || ''}\n${domain ? `domain = ${domain}\n` : ''}`, { mode: 0o600 });
+      args.push('-A', auth);
+    } else {
+      args.push('-N'); // guest
+    }
+    return await new Promise((resolve, reject) => {
+      const p = spawn('smbclient', args, { env: process.env });
+      let out = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (out += d));
+      p.on('error', (e) => reject(e.code === 'ENOENT' ? new Error('smbclient is not installed on the server') : e));
+      // smbclient carries on after a failed command, so look for an NT_STATUS error as well as the exit code.
+      p.on('close', (code) => {
+        const status = /NT_STATUS_[A-Z_]+/.exec(out);
+        if (code !== 0 || status) reject(new Error(status ? `${status[0]}${/LOGON_FAILURE/.test(status[0]) ? ' (wrong user name or password)' : /BAD_NETWORK_NAME/.test(status[0]) ? ' (no share by that name)' : ''}` : out.trim() || `smbclient exited with ${code}`));
+        else resolve(out);
+      });
+    });
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Make the backup folder on the share, a level at a time; levels that are already there are fine. */
+async function smbEnsureFolder() {
+  const parts = smbFolder().split('/').filter(Boolean);
+  for (let i = 1; i <= parts.length; i++) {
+    await smb(`mkdir "${smbPath(parts.slice(0, i).join('/'))}"`).catch((e) => {
+      if (!/OBJECT_NAME_COLLISION/.test(e.message)) throw e;
+    });
+  }
+}
+const smbLocation = (name) => `smb:${setting('SMB_SHARE')}/${[smbFolder(), name].filter(Boolean).join('/')}`;
+/** smb://server/share/folder/file → { share, file } */
+function parseSmb(location) {
+  const m = /^smb:(\/\/[^/]+\/[^/]+)\/(.+)$/.exec(location);
+  if (!m) throw new Error('Bad SMB location');
+  return { share: m[1], file: m[2] };
+}
+
+async function listSmb() {
+  const out = await smb(`ls "${smbPath(smbFolder(), 'mileage-*.dump')}"`).catch((e) => {
+    if (SMB_MISSING.test(e.message)) return '';
+    throw e;
+  });
+  return [...out.matchAll(/^\s+(mileage-\S+\.dump)\s/gm)].map((m) => m[1]).sort();
+}
+
+/** Check the share works: make the folder, write a small file, find it and delete it. */
+export async function testSmb() {
+  if (!smbConfigured()) throw new HttpError(400, 'Set the SMB share first');
+  await smbEnsureFolder();
+  const tmp = path.join(os.tmpdir(), `smb-test-${Date.now()}.txt`);
+  await fsp.writeFile(tmp, 'Mileage Tracker SMB test');
+  const name = path.basename(tmp);
+  try {
+    await smb(`put "${tmp}" "${smbPath(smbFolder(), name)}"; ls "${smbPath(smbFolder(), name)}"; del "${smbPath(smbFolder(), name)}"`);
+  } finally {
+    await fsp.unlink(tmp).catch(() => {});
+  }
+  return `Wrote and deleted a test file in ${setting('SMB_SHARE')}/${smbFolder()}`;
+}
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
@@ -141,17 +227,28 @@ async function pruneHistory(target, keep) {
   return rows.length;
 }
 
+async function pruneSmb(keep) {
+  const names = await listSmb();
+  const old = names.slice(0, Math.max(0, names.length - keep));
+  for (const n of old) await smb(`del "${smbPath(smbFolder(), n)}"`).catch(() => {});
+  await forget('smb', old);
+  return old.length;
+}
+
 async function pruneTarget(target, keep) {
   let removed = 0;
   if (target === 'local' && fs.existsSync(BACKUP_DIR)) removed += await pruneLocal(keep);
   if (target === 's3' && s3Configured()) removed += await pruneS3(keep);
+  if (target === 'smb' && smbConfigured()) removed += await pruneSmb(keep);
   return removed + await pruneHistory(target, keep);
 }
 
 /** Delete backups beyond the number to keep, in each place. Returns how many went. */
 export async function pruneBackups() {
   const keep = await getKeep();
-  return (await pruneTarget('local', keep)) + (await pruneTarget('s3', keep));
+  let removed = 0;
+  for (const t of TARGETS) removed += await pruneTarget(t, keep);
+  return removed;
 }
 
 /** Dump the whole database (pg_dump custom format, compressed) and store it in each target. */
@@ -191,6 +288,11 @@ export async function runBackup({ targets = defaultTargets(), createdBy = 'sched
           ContentType: 'application/octet-stream', ServerSideEncryption: sse(),
         }));
         row.location = `s3://${bucket()}/${Key}`;
+      } else if (target === 'smb') {
+        if (!smbConfigured()) throw new Error('No SMB share is set (Settings, Site settings, or SMB_SHARE)');
+        await smbEnsureFolder();
+        await smb(`put "${tmp}" "${smbPath(smbFolder(), filename)}"`);
+        row.location = smbLocation(filename);
       } else {
         throw new Error(`Unknown backup target "${target}"`);
       }
@@ -220,6 +322,18 @@ export async function fetchBackupFile(b) {
       throw new HttpError(410, "That backup's file is no longer in the backup folder. Delete the entry to tidy the list.");
     }
     return { path: p, temp: false };
+  }
+  if (b.target === 'smb') {
+    const { share, file } = parseSmb(b.location);
+    const tmp = path.join(os.tmpdir(), `restore-${Date.now()}-${path.basename(b.filename)}`);
+    try {
+      await smb(`get "${file.replace(/\//g, '\\')}" "${tmp}"`, share);
+    } catch (e) {
+      await fsp.unlink(tmp).catch(() => {});
+      if (SMB_MISSING.test(e.message)) throw new HttpError(410, `That backup's file is no longer on the SMB share (${b.location}). Delete the entry to tidy the list.`);
+      throw e;
+    }
+    return { path: tmp, temp: true };
   }
   const match = /^s3:\/\/([^/]+)\/(.+)$/.exec(b.location);
   if (!match) throw new Error('Bad S3 location');
@@ -251,6 +365,11 @@ export async function deleteBackupFile(b) {
     await fsp.unlink(p).catch((e) => { if (e.code !== 'ENOENT') throw e; });
     return;
   }
+  if (b.target === 'smb') {
+    const { share, file } = parseSmb(b.location);
+    await smb(`del "${file.replace(/\//g, '\\')}"`, share).catch((e) => { if (!SMB_MISSING.test(e.message)) throw e; });
+    return;
+  }
   const match = /^s3:\/\/([^/]+)\/(.+)$/.exec(b.location);
   if (!match) throw new Error('Bad S3 location');
   const { m, c } = await s3();
@@ -258,7 +377,7 @@ export async function deleteBackupFile(b) {
 }
 
 // Site settings and signed-in devices are about this server too: a restore mustn't change where backups go or sign people out.
-const KEPT_TABLES = ['job_runs', 'checklist_marks', 'site_settings', 'sessions'];
+const KEPT_TABLES = ['job_runs', 'checklist_marks', 'site_settings', 'sessions', 'alerts'];
 
 /** Replace the database contents with a backup, then tell devices to re-download. */
 export async function restoreBackup(b) {
@@ -291,7 +410,9 @@ export async function restoreBackup(b) {
       await query(`TRUNCATE ${t}`);
       await query(`INSERT INTO ${t} SELECT * FROM json_populate_recordset(null::${t}, $1)`, [JSON.stringify(kept[t])]);
     }
-    await query("SELECT setval(pg_get_serial_sequence('job_runs','id'), GREATEST((SELECT max(id) FROM job_runs), 1))");
+    for (const t of ['job_runs', 'alerts']) {
+      await query(`SELECT setval(pg_get_serial_sequence('${t}','id'), GREATEST((SELECT max(id) FROM ${t}), 1))`);
+    }
     await query('TRUNCATE audit_log');
     for (const r of activity) {
       await query('INSERT INTO audit_log (id,at,actor,action,target,detail,ip) VALUES ($1,$2,$3,$4,$5,$6,$7)',

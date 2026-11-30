@@ -6,6 +6,7 @@ import { Field, Sheet, useToast } from '../ui.jsx';
 import { uuid } from '../util.js';
 import { TwoStepPanel } from '../TwoStep.jsx';
 import { DevicesPanel } from '../Devices.jsx';
+import { useFeature } from '../features.js';
 
 export function useSyncStatus() {
   const [s, setS] = useState(syncStatus());
@@ -106,10 +107,12 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
   const [pw, setPw] = useState({ current: '', next: '' });
   const [pwError, setPwError] = useState(null);
   // How many things need an admin's attention, for the count next to Status. null until known (or offline).
+  const archiveOn = useFeature('reportArchive');
   const [attention, setAttention] = useState(null);
+  const [unread, setUnread] = useState(0);
   useEffect(() => {
     if (!user.isAdmin) return;
-    api('GET', '/admin/attention').then((r) => setAttention(r.items.filter((i) => i.level !== 'info').length), () => {});
+    api('GET', '/admin/attention').then((r) => { setAttention(r.items.filter((i) => i.level !== 'info').length); setUnread(r.unreadAlerts || 0); }, () => {});
   }, [user.isAdmin]);
 
   async function saveProfile(e) {
@@ -146,9 +149,19 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
 
   return (
     <div className="screen">
-      <header className="screen-head"><h1>Settings</h1></header>
+      <header className="screen-head">
+        <h1>Settings</h1>
+        {user.isAdmin && (
+          <a href="#alerts" className="bell" aria-label={unread ? `Alerts, ${unread} new` : 'Alerts'}>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" />
+            </svg>
+            {unread > 0 && <span className="count-badge">{unread}</span>}
+          </a>
+        )}
+      </header>
 
-      <section className="panel"><h2 className="panel-title">Report archive</h2><p className="muted small">Upload, download and manage previous monthly report PDFs in S3.</p><button type="button" className="btn btn-quiet" onClick={() => go("report-archive")}>Manage archived reports</button></section>
+      {archiveOn && <section className="panel"><h2 className="panel-title">Report archive</h2><p className="muted small">Upload, download and manage previous monthly report PDFs in S3.</p><button type="button" className="btn btn-quiet" onClick={() => go("report-archive")}>Manage archived reports</button></section>}
       <section className="panel">
         <h2 className="panel-title">Company end dates</h2>
         <p className="muted small">Enter fuel card and mileage end dates for several months ahead.</p>
@@ -196,6 +209,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
               <span className="muted">{attention > 0 ? `${attention} ${attention === 1 ? 'thing needs' : 'things need'} attention` : attention === 0 ? 'Nothing needs attention' : 'What needs attention, version, disk and database'}</span>
             </button>
             <button type="button" onClick={() => go('site-settings')}><span>Site settings</span><span className="muted">Site address, email, backup storage and maintenance mode</span></button>
+            <button type="button" onClick={() => go('features')}><span>Feature flags</span><span className="muted">Switch parts of the app on or off</span></button>
             <button type="button" onClick={() => go('errors')}><span>Error log</span><span className="muted">Problems on the server and in the app, to resolve</span></button>
             <button type="button" onClick={() => go('jobs')}><span>Scheduled jobs</span><span className="muted">The daily backup and tidy-ups, with Run now</span></button>
             <button type="button" onClick={() => go('checklist')}><span>Release checklist</span><span className="muted">Try each release's changes and mark them Pass or Fail</span></button>

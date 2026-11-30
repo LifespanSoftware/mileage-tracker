@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { archivePdf } from '../report-archive.js';
+import { useFeature } from '../features.js';
 import { currentMonth, reportPeriod, shiftMonth } from '../periods.js';
 import { store, useStore } from '../store.js';
 import { buildReport, fuelSummary } from '../calc.js';
@@ -11,6 +12,7 @@ import { journeysCsv, fuelCsv, csvFilename } from '../csv.js';
 
 
 export function ReportScreen({ claimStartDay }) {
+  const archiveOn = useFeature('reportArchive');
   const { liveTrips, liveRates, liveFuel, vehicles, meta } = useStore();
   const [vehicleId, setVehicleId] = useState('');
   // Vehicles to report on: current ones, plus removed ones that still have entries.
@@ -156,9 +158,9 @@ export function ReportScreen({ claimStartDay }) {
             </section>
           )}
 
-          <p><a href="#report-archive">Manage archived reports</a></p>
+          {archiveOn && <p><a href="#report-archive">Manage archived reports</a></p>}
           <div className="btn-stack">
-            {preset !== 'custom' && selectedMonth < today().slice(0, 7) && <button type="button" className="btn btn-quiet btn-block" disabled={busy || (!report.tripCount && !fuel?.count)} onClick={() => makePdf(false, true)}>Archive this report to S3</button>}
+            {archiveOn && preset !== 'custom' && selectedMonth < today().slice(0, 7) && <button type="button" className="btn btn-quiet btn-block" disabled={busy || (!report.tripCount && !fuel?.count)} onClick={() => makePdf(false, true)}>Archive this report to S3</button>}
             <button type="button" className="btn btn-primary btn-block" disabled={busy || (!report.tripCount && !fuel?.count)} onClick={() => makePdf(false)}>
               {busy ? 'Making PDF…' : 'Download PDF'}
             </button>

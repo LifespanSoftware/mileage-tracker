@@ -1,19 +1,31 @@
 // Runs the server tests. The end-to-end suites each get a fresh database and their own server.
 //   TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/postgres npm test
 // pg_dump and pg_restore must be on the PATH (the backup test uses them).
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, withServer } from './harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const admin = { ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'adminpass123' };
+// A stand-in for the folder the updater shares with the app, with what the updater would have written.
+function updateDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mileage-updates-'));
+  fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
+    state: 'idle', updatedAt: new Date().toISOString(), current: { version: '1.0.0', sha: 'aaa' },
+    latest: { version: '9.9.9', sha: 'bbb', checkedAt: new Date().toISOString(), error: '' }, available: true,
+    lastUpdate: { at: '', ok: false, from: '', to: '', message: '', by: '' }, mode: 'notify', time: '03:30', branch: 'main', token: true,
+  }));
+  return dir;
+}
 const SUITES = [
   { file: 'api.test.mjs', db: 'mileage_test_api', port: 3181, env: admin },
   { file: 'fuel.test.mjs', db: 'mileage_test_fuel', port: 3182, env: { ADMIN_PASSWORD: 'first-admin-pass' } },
   { file: 'vehicles.test.mjs', db: 'mileage_test_vehicles', port: 3183, env: admin },
   { file: 'connector.test.mjs', db: 'mileage_test_connector', port: 3185, env: admin },
   { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: admin },
-  { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197' } },
+  { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,
     env: { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3184', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3194' },

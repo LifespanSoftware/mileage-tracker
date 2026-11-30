@@ -399,7 +399,8 @@ install_updater() { # install_updater CTID
   fi
   pct exec "$ct" -- env REPO="$REPO" bash /root/mileage-update.sh install
   pct exec "$ct" -- rm -f /root/mileage-update.sh
-  pct exec "$ct" -- mileage-update check >/dev/null
+  # By its full path: pct exec doesn't always look in /usr/local/bin.
+  pct exec "$ct" -- /usr/local/bin/mileage-update check >/dev/null
 }
 
 # ── --add-updater CTID: only add the updater to a container this script made earlier ──
@@ -423,7 +424,7 @@ if [[ -n $ADD_UPDATER ]]; then
 
   ${B}Next${N}
   • To install the newest version now, run this here:
-      ${D}pct exec $ADD_UPDATER -- mileage-update update${N}
+      ${D}pct exec $ADD_UPDATER -- /usr/local/bin/mileage-update update${N}
   • From the version with updates in it, the app shows them on Settings, Status, with
     Check now and Update now. On Site settings, Updates, choose whether it only tells you
     about new versions or installs them itself at a set time.

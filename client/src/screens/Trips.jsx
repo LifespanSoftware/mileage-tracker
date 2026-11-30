@@ -3,7 +3,8 @@ import { store, useStore } from '../store.js';
 import { syncSoon } from '../sync.js';
 import { rateForTrip } from '../calc.js';
 import { readJourneys } from '../import.js';
-import { Empty, Sheet, useToast } from '../ui.jsx';
+import { Empty, SearchBox, Sheet, useToast } from '../ui.jsx';
+import { searchList, tripText } from '../search.js';
 import { TripForm } from './TripForm.jsx';
 import { fmtDate, fmtMiles, fmtRate, monthName, plural, uuid } from '../util.js';
 import { vehicleName } from '../vehicles.js';
@@ -98,15 +99,18 @@ function ImportJourneys({ onDone }) {
 }
 
 export function TripsScreen() {
-  const { liveTrips, liveRates } = useStore();
+  const { liveTrips, liveRates, vehicles } = useStore();
+  const [query, setQuery] = useState('');
   const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [limit, setLimit] = useState(6);
 
+  const found = useMemo(() => searchList(liveTrips, query, (t) => tripText(t, vehicles)), [liveTrips, vehicles, query]);
+  const foundTenths = found.reduce((s, t) => s + Math.round(t.miles * 10), 0);
   const months = useMemo(() => {
     const byMonth = new Map();
-    for (const t of [...liveTrips].sort((a, b) => (a.tripDate === b.tripDate ? (b.startOdometer ?? 0) - (a.startOdometer ?? 0) : a.tripDate < b.tripDate ? 1 : -1))) {
+    for (const t of [...found].sort((a, b) => (a.tripDate === b.tripDate ? (b.startOdometer ?? 0) - (a.startOdometer ?? 0) : a.tripDate < b.tripDate ? 1 : -1))) {
       const k = t.tripDate.slice(0, 7);
       if (!byMonth.has(k)) byMonth.set(k, { key: k, trips: [], tenths: 0 });
       const m = byMonth.get(k);
@@ -114,7 +118,9 @@ export function TripsScreen() {
       m.tenths += Math.round(t.miles * 10);
     }
     return [...byMonth.values()];
-  }, [liveTrips]);
+  }, [found]);
+  // While searching, every month with a match is shown.
+  const shown = query.trim() ? months : months.slice(0, limit);
 
   return (
     <div className="screen">
@@ -126,13 +132,23 @@ export function TripsScreen() {
         </span>
       </header>
 
-      {months.length === 0 && (
+      {liveTrips.length > 0 && (
+        <SearchBox value={query} onChange={setQuery} label="Search journeys" placeholder="Search journeys"
+          result={`${plural(found.length, 'journey')}, ${fmtMiles(foundTenths / 10)} mi`} />
+      )}
+      {liveTrips.length > 0 && months.length === 0 && (
+        <Empty title="No journeys match">
+          <p>Nothing has every word of "{query.trim()}" in its description, vehicle, date, miles or odometer readings.</p>
+          <button type="button" className="btn btn-quiet" onClick={() => setQuery('')}>Clear search</button>
+        </Empty>
+      )}
+      {liveTrips.length === 0 && (
         <Empty title="No journeys yet">
           <p>Log your first one from the Log tab or with Add journey. Kept them in a spreadsheet until now? Use Import.</p>
         </Empty>
       )}
 
-      {months.slice(0, limit).map((m) => (
+      {shown.map((m) => (
         <section key={m.key} className="list-section">
           <div className="list-head sticky">
             <h2>{monthName(m.key + '-01')}</h2>
@@ -143,7 +159,7 @@ export function TripsScreen() {
           </ul>
         </section>
       ))}
-      {months.length > limit && (
+      {shown.length < months.length && (
         <button type="button" className="btn btn-quiet btn-block" onClick={() => setLimit(limit + 6)}>Show earlier months</button>
       )}
 

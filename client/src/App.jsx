@@ -5,7 +5,7 @@ import { CutoffReminders } from './PeriodSettings.jsx';
 import { api, session, onSignedOut, OfflineError } from './api.js';
 import { store, useStore } from './store.js';
 import { startAutoSync, stopAutoSync, sync } from './sync.js';
-import { Field, NavIcon, ToastProvider } from './ui.jsx';
+import { Field, KeyboardShortcuts, NavIcon, ToastProvider } from './ui.jsx';
 import { LogScreen } from './screens/Log.jsx';
 import { TripsScreen } from './screens/Trips.jsx';
 import { RatesScreen } from './screens/Rates.jsx';
@@ -121,6 +121,7 @@ function Shell({ user, setUser, signOut }) {
 
   return (
     <div className="app">
+      <KeyboardShortcuts />
       <SyncBar status={status} pending={pending} />
       <main id="main">
         <CutoffReminders />

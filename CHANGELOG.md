@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-11-30
+
+### Added
+
+- Search on Journeys and Fuel. It finds entries with every word typed in
+  their description, vehicle, date (as shown, "november", "2026-11-05" or
+  "05/11/2026"), miles, odometer readings, amount or litres, across all
+  months, and shows how many match and their total.
+- Keyboard shortcuts: Ctrl+S (⌘S on a Mac) saves what you're working on, as
+  its Save button would, instead of the browser saving the page. `/`, Ctrl+K
+  or Ctrl+F goes to the search box on Journeys and Fuel; Esc clears it.
+
 ## [1.2.2] - 2026-11-29
 
 ### Added
@@ -184,7 +196,8 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/christopherdally/mileage-tracker/compare/v1.1.0...v1.2.0

@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.2-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.3-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -102,11 +102,20 @@ If you already run nginx or Traefik, proxy to the `app` container on port 3000 i
 | Tab | What it's for |
 | --- | --- |
 | Log | Odometer of miles this claim period, the amount so far, fuel paid, and a form to add a journey or fuel. The start reading fills in from your last end reading. With two or more vehicles, a Vehicle picker appears on the form. |
-| Journeys | Every journey by month. Tap one to edit or delete it. Import adds journeys from a CSV file with a heading row: it needs Date and Miles (or Start odometer and End odometer) columns, uses Journey and Vehicle columns if present, reads dates day-first, and skips journeys you already have. |
-| Fuel | Fill-ups with receipt photos, and fuel paid compared with the claim for this period. |
+| Journeys | Every journey by month. Tap one to edit or delete it. Search finds journeys with every word you type in their description, vehicle, date ("november", "05/11/2026"), miles or odometer readings, across all months. Import adds journeys from a CSV file with a heading row: it needs Date and Miles (or Start odometer and End odometer) columns, uses Journey and Vehicle columns if present, reads dates day-first, and skips journeys you already have. |
+| Fuel | Fill-ups with receipt photos, and fuel paid compared with the claim for this period. Search works as on Journeys, by retailer, vehicle, date, amount or litres. |
 | Rates | Your pence-per-mile rates with start and end dates. Warns about overlaps. |
 | Report | Choose dates (and one vehicle, if you have several), see the workings, download or share the PDF, or download the journeys and fuel as CSV. Set which day your claim periods start. |
 | Settings | Sync status, your name and vehicles (shown on the PDF), password, and for admins: Users and Backups. The app version is shown at the bottom of this screen. |
+
+**Keyboard shortcuts** (on a computer; ⌘ instead of Ctrl on a Mac):
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+S | Save what you're working on, as its Save button would: the open form, the form the cursor is in, or the only form on the page. Never the browser's "Save page as". |
+| / or Ctrl+K | Go to the search box on Journeys or Fuel |
+| Ctrl+F | The same on Journeys and Fuel (older months aren't on the page until you search). Press it again for the browser's own find. |
+| Esc | Clear the search, or close a form |
 
 **How the amount is worked out:** journeys are grouped by the rate that applies on their date (or their own custom rate). Each group is *total miles × pence per mile*, rounded to the penny once. The claim is the sum of the groups. Journeys on dates with no rate are listed but not claimed, and flagged in red.
 
@@ -229,7 +238,8 @@ client/            React PWA built with esbuild
   src/receipts.js  Receipt photos: shrink, store offline, fetch from server
   src/csv.js       CSV export of a report's journeys and fuel
   src/import.js    CSV import of journeys
-  test/            Unit tests for the maths, CSV export and import, and PDF
+  src/search.js    Search on Journeys and Fuel
+  test/            Unit tests for the maths, CSV export and import, search, and PDF
 server/test/       API tests against a real server and database (run.mjs starts them)
 e2e/               Browser test of the whole app (Playwright)
 DOKPLOY.md         Dokploy deployment guide
@@ -266,7 +276,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.2"}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.3"}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

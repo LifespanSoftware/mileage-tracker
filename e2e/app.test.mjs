@@ -1,4 +1,4 @@
-// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, second device,
+// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device,
 // two-step sign-in, password reset by email, backups, the activity log and the Claude connector.
 // Needs a server on an EMPTY database with ADMIN_PASSWORD, APP_URL, SMTP_HOST=127.0.0.1 and SMTP_PORT set
 // and ADMIN_USERNAME unset (run.mjs does this):
@@ -211,6 +211,51 @@ try {
   await rows.filter({ hasText: 'Depot run, Swansea' }).filter({ hasText: VAN }).filter({ hasText: '61.5' }).waitFor();
   await rows.filter({ hasText: 'Client visit Bath' }).filter({ hasText: '52000 to 52047.2' }).filter({ hasText: '47.2' }).waitFor();
   step('journeys imported from a CSV file, without duplicating existing ones');
+
+  // ── Search the lists, and save with Ctrl+S ──
+  const search = page.getByRole('searchbox', { name: 'Search journeys' });
+  await page.getByRole('heading', { name: 'Journeys' }).click(); // not in a text box
+  await page.keyboard.press('/');
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true, '/ goes to the search box');
+  await page.keyboard.type('swansea van');
+  await assertCount(rows, 1);
+  await page.getByText('1 journey, 61.5 mi').waitFor();
+  await search.fill('february 2025');
+  await assertCount(rows, 2);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '', 'Esc clears the search');
+  await assertCount(rows, 4);
+  await search.fill('nowhere at all');
+  await page.getByText('No journeys match').waitFor();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await assertCount(rows, 4);
+  await page.getByRole('heading', { name: 'Journeys' }).click();
+  await page.keyboard.press('Control+k');
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true, 'Ctrl+K goes to the search box');
+
+  await rows.filter({ hasText: 'Client visit Bath' }).getByRole('button').click();
+  await page.locator('dialog[open]').getByLabel('Where and why').fill('Client visit Bath and Wells');
+  await page.keyboard.press('Control+s');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await rows.filter({ hasText: 'Client visit Bath and Wells' }).filter({ hasText: '47.2' }).waitFor();
+
+  await tab(page, 'Fuel');
+  await page.getByRole('searchbox', { name: 'Search fuel' }).fill('tesco 59.19');
+  await assertCount(page.locator('.logbook li'), 1);
+  await page.getByRole('searchbox', { name: 'Search fuel' }).fill('shell');
+  await page.getByText('No fuel matches').waitFor();
+
+  await tab(page, 'Settings');
+  await page.getByRole('heading', { name: 'Settings' }).first().click();
+  await page.keyboard.press('Control+s');
+  await page.getByText('Click in the part you want to save, then press Ctrl+S').waitFor();
+  await tab(page, 'Log');
+  await page.getByRole('radio', { name: 'Miles' }).click();
+  await page.getByLabel('Business miles').fill('3');
+  await page.getByLabel('Where and why').fill('Post office');
+  await page.keyboard.press('Control+s');
+  await page.getByText('Saved 3.0 miles').waitFor();
+  step('lists searched, and changes saved with Ctrl+S');
 
   // ── Everything reaches a second device ──
   await synced(page);

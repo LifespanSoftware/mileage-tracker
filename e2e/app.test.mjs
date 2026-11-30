@@ -1,4 +1,4 @@
-// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device,
+// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device, admin screens,
 // two-step sign-in, password reset by email, backups, the activity log and the Claude connector.
 // Needs a server on an EMPTY database with ADMIN_PASSWORD, APP_URL, SMTP_HOST=127.0.0.1 and SMTP_PORT set
 // and ADMIN_USERNAME unset (run.mjs does this):
@@ -335,8 +335,8 @@ try {
   await tablet.getByRole('button', { name: 'Sign in' }).click();
   await tablet.getByRole('navigation', { name: 'Main' }).waitFor();
   // The reset signed the other devices out.
+  // On Settings an admin's device asks the server what needs attention, which notices straight away.
   await tab(laptop, 'Settings');
-  await laptop.getByRole('button', { name: 'Sync now' }).click();
   await laptop.getByText('Your session ended').waitFor();
   step('password reset by email, then sign-in with a recovery code');
 
@@ -461,6 +461,46 @@ try {
   const cut = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.access_token}` }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
   assert.equal(cut.status, 401);
   step('Claude connector: web sign-in, errors, an approved change, disconnect');
+
+  // ── Administration: status, error log, scheduled jobs, release checklist, what's new ──
+  await tablet.locator('.back').click();
+  const statusLink = tablet.getByRole('button', { name: /^Status/ });
+  await statusLink.getByText(/needs? attention$/).waitFor();
+  await statusLink.click();
+  const attention = tablet.locator('.attention');
+  await attention.getByText('1 unresolved error').waitFor();
+  await attention.getByText(/to try in version \d/).waitFor();
+  await attention.getByText('1 unresolved error').click();
+  await tablet.getByRole('heading', { name: 'Error log' }).waitFor();
+  const crashEntry = tablet.locator('.errors li').filter({ hasText: 'Browser test crash' });
+  await crashEntry.getByText('In the app').waitFor();
+  await crashEntry.getByText('Details').click();
+  await crashEntry.getByText('admin@example.com').waitFor();
+  await crashEntry.getByRole('button', { name: 'Resolve' }).click();
+  await tablet.getByText('No open errors').waitFor();
+  await tablet.getByRole('radio', { name: 'Resolved (1)' }).click();
+  await crashEntry.waitFor();
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Scheduled jobs/ }).click();
+  const tidy = tablet.locator('.job').filter({ hasText: 'Tidy receipt photos' });
+  await tidy.getByText('when the server started').waitFor();
+  await tidy.getByRole('button', { name: 'Run now' }).click();
+  await tidy.getByText('by admin@example.com').waitFor();
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Release checklist/ }).click();
+  const firstCheck = tablet.locator('.check-line').first();
+  await firstCheck.getByLabel('Note').fill('Works on the tablet');
+  await firstCheck.getByRole('button', { name: 'Pass' }).click();
+  await firstCheck.getByText(/^Passed by admin@example\.com/).waitFor();
+  assert.equal(await firstCheck.getByRole('button', { name: 'Pass' }).getAttribute('aria-pressed'), 'true');
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('link', { name: "What's new" }).click();
+  await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
+  assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
+  step('admin screens: status, error log, scheduled jobs, release checklist, what\'s new');
 
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');

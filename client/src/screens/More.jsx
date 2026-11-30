@@ -104,6 +104,12 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
   const [displayName, setDisplayName] = useState(user.displayName || '');
   const [pw, setPw] = useState({ current: '', next: '' });
   const [pwError, setPwError] = useState(null);
+  // How many things need an admin's attention, for the count next to Status. null until known (or offline).
+  const [attention, setAttention] = useState(null);
+  useEffect(() => {
+    if (!user.isAdmin) return;
+    api('GET', '/admin/attention').then((r) => setAttention(r.items.filter((i) => i.level !== 'info').length), () => {});
+  }, [user.isAdmin]);
 
   async function saveProfile(e) {
     e.preventDefault();
@@ -182,6 +188,13 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
         <section className="panel">
           <h2 className="panel-title">Administration</h2>
           <nav className="link-list">
+            <button type="button" onClick={() => go('status')}>
+              <span>Status {attention > 0 && <span className="count-badge" aria-label={`${attention} need attention`}>{attention}</span>}</span>
+              <span className="muted">{attention > 0 ? `${attention} ${attention === 1 ? 'thing needs' : 'things need'} attention` : attention === 0 ? 'Nothing needs attention' : 'What needs attention, version, disk and database'}</span>
+            </button>
+            <button type="button" onClick={() => go('errors')}><span>Error log</span><span className="muted">Problems on the server and in the app, to resolve</span></button>
+            <button type="button" onClick={() => go('jobs')}><span>Scheduled jobs</span><span className="muted">The daily backup and tidy-ups, with Run now</span></button>
+            <button type="button" onClick={() => go('checklist')}><span>Release checklist</span><span className="muted">Try each release's changes and mark them Pass or Fail</span></button>
             <button type="button" onClick={() => go('users')}><span>Users</span><span className="muted">Add people, reset passwords</span></button>
             <button type="button" onClick={() => go('backups')}><span>Backups</span><span className="muted">Back up and restore the database</span></button>
             <button type="button" onClick={() => go('activity')}><span>Activity log</span><span className="muted">Who changed accounts and backups, and when</span></button>
@@ -193,7 +206,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
       <button type="button" className="btn btn-danger-quiet btn-block" onClick={() => onSignOut(pending)}>Sign out</button>
 
       <p className="muted small about-version">
-        Mileage Tracker v{__APP_VERSION__}
+        <a href="#changelog">Mileage Tracker v{__APP_VERSION__}</a> · <a href="#changelog">What's new</a>
         <br />
         © {new Date().getFullYear()} Christopher Dally /{' '}
         <a href="https://lifespansoftware.com/" target="_blank" rel="noopener">LifespanSoftware</a>

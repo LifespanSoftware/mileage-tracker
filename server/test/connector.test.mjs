@@ -168,6 +168,24 @@ r = await call('POST', `/api/connector/suggestions/${t.data.suggestions[0].id}/d
 ok(r.j.suggestion.status === 'dismissed' && (await tool(access, 'list_suggestions')).data.suggestions.length === 0
   && (await call('GET', '/api/connector', null, admin)).j.suggestions.length === 1, 'an admin can dismiss a suggestion');
 
+// ── Scheduled jobs and the release checklist ──
+t = await tool(access, 'scheduled_jobs');
+ok(!t.isError && t.data.jobs.some((j) => j.id === 'backup') && t.data.jobs.find((j) => j.id === 'receipt-tidy').lastRun?.status === 'ok', 'scheduled_jobs');
+t = await tool(access, 'app_status');
+ok(Array.isArray(t.data.needsAttention) && t.data.needsAttention.some((i) => /to try in version/.test(i.title)), 'app_status includes what needs attention');
+t = await tool(access, 'checklist');
+const cv = t.data.versions[0];
+ok(!t.isError && cv.version === t.data.currentVersion && cv.lines[0].line === 1 && cv.lines[0].text && cv.lines[0].person === null, 'checklist lists the Try it lines, numbered');
+t = await tool(access, 'save_check', { version: cv.version, line: 1, result: 'pass', note: 'Read the status: it works' });
+ok(!t.isError && t.data.saved.result === 'pass', 'save_check records Claude\'s check');
+r = await call('GET', '/api/admin/checklist', null, admin);
+const line1 = r.j.versions.find((v) => v.version === cv.version).lines[0];
+ok(line1.claude?.result === 'pass' && line1.claude.note.includes('status') && line1.person === null, "shown in the app beside the person's mark, which it doesn't fill in");
+ok((await tool(access, 'save_check', { version: cv.version, line: 999, result: 'pass', note: 'x' })).isError, 'unknown line');
+await call('PUT', '/api/connector/settings', { allowChanges: false }, admin);
+ok((await tool(access, 'save_check', { version: cv.version, line: 1, result: 'fail', note: 'x' })).isError, 'save_check needs "Let Claude suggest and request changes"');
+await call('PUT', '/api/connector/settings', { allowChanges: true }, admin);
+
 // ── Refreshing and disconnecting ──
 r = await call('POST', '/oauth/token', null, null, { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId });
 ok(r.s === 200 && r.j.access_token !== access, 'refresh gives new tokens');

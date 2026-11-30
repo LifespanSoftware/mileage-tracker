@@ -217,3 +217,18 @@ export function SearchBox({ value, onChange, label, placeholder, result }) {
     </div>
   );
 }
+
+/**
+ * Inline markdown from CHANGELOG.md: `code`, **bold** and [links](https://…). Built as React
+ * elements, never as HTML. Links to other files in the repository show as plain text.
+ */
+export function Md({ text }) {
+  const parts = String(text ?? '').split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/g);
+  return parts.map((p, i) => {
+    if (/^`[^`]+`$/.test(p)) return <code key={i}>{p.slice(1, -1)}</code>;
+    if (/^\*\*[^*]+\*\*$/.test(p)) return <strong key={i}>{p.slice(2, -2)}</strong>;
+    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(p);
+    if (link) return /^https:\/\//.test(link[2]) ? <a key={i} href={link[2]} target="_blank" rel="noopener noreferrer">{link[1]}</a> : link[1];
+    return p;
+  });
+}

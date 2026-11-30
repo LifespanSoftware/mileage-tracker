@@ -340,3 +340,41 @@ main#main { max-width: 640px; margin: 0 auto; }
 .search-key { font: 600 0.78rem var(--num); border: 1px solid var(--rule); border-radius: 5px; padding: 1px 7px; }
 .search-result { font-size: 0.82rem; white-space: nowrap; }
 @media (hover: none) { .search-key { display: none; } }
+
+/* ── Administration: status, errors, jobs, checklist, changelog ───────── */
+.panel-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.panel-title-row .panel-title { margin-bottom: 0; }
+.count-badge { display: inline-block; min-width: 22px; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--red); color: #fff; font-size: 0.78rem; font-weight: 700; text-align: center; vertical-align: 1px; }
+.attention { list-style: none; padding: 0; display: grid; gap: 8px; }
+.attention a { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; border-left: 4px solid var(--blue); background: var(--blue-soft); color: var(--ink); text-decoration: none; }
+.attention-error a { border-left-color: var(--red); background: var(--red-soft); }
+.attention-warn a { border-left-color: var(--kerb); background: color-mix(in srgb, var(--kerb) 16%, var(--surface)); }
+.attention-level { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.attention-clear { padding: 10px 12px; border-radius: 10px; background: var(--blue-soft); }
+.attention-clear::before { content: "✓ "; font-weight: 700; color: var(--blue); }
+.facts { display: grid; gap: 8px; }
+.facts > div { display: grid; grid-template-columns: minmax(110px, 34%) 1fr; gap: 10px; }
+.facts dt { color: var(--muted); }
+.facts dd { min-width: 0; overflow-wrap: anywhere; }
+.job .facts { margin-top: 10px; }
+.job-result { display: block; }
+.runs { list-style: none; padding: 0; display: grid; gap: 6px; margin-top: 8px; }
+details > summary { cursor: pointer; margin-top: 8px; color: var(--blue); font-weight: 600; }
+details.panel > summary { margin-top: 0; color: var(--ink); font-weight: 400; }
+.errors { list-style: none; padding: 0; display: grid; gap: 12px; }
+.errors > li { background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px; }
+.error-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.error-head .tag { margin-left: 0; }
+.error-message { font-weight: 600; overflow-wrap: anywhere; }
+.stack { margin-top: 8px; padding: 10px; border-radius: 8px; background: var(--paper); font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+.checklist { list-style: none; padding: 0; display: grid; gap: 14px; margin-top: 12px; }
+.check-line { padding-left: 12px; border-left: 4px solid var(--rule); }
+.check-line.is-pass { border-left-color: var(--blue); }
+.check-line.is-fail { border-left-color: var(--red); }
+.check-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 4px; }
+.check-actions input { flex: 1; min-width: 160px; min-height: 38px; padding: 6px 10px; background: var(--paper); border: 1.5px solid var(--rule); border-radius: var(--radius-field); font-size: 1rem; }
+.check-actions input:focus { border-color: var(--blue); outline: none; }
+.claude-check strong { color: var(--ink); }
+.changelog h3 { font-size: 0.95rem; margin: 14px 0 6px; }
+.changelog ul { padding-left: 20px; display: grid; gap: 6px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; padding: 1px 4px; border-radius: 4px; background: var(--blue-soft); }

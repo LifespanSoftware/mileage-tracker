@@ -195,13 +195,25 @@ export async function fetchBackupFile(b) {
   if (b.target === 'local') {
     // Only ever read from inside the backup folder.
     const p = path.resolve(b.location);
-    if (!p.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(p)) throw new Error('Backup file is no longer on disk');
+    if (!p.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(p)) {
+      throw new HttpError(410, "That backup's file is no longer in the backup folder. Delete the entry to tidy the list.");
+    }
     return { path: p, temp: false };
   }
   const match = /^s3:\/\/([^/]+)\/(.+)$/.exec(b.location);
   if (!match) throw new Error('Bad S3 location');
   const { m, c } = await s3();
-  const obj = await c.send(new m.GetObjectCommand({ Bucket: match[1], Key: match[2] }));
+  let obj;
+  try {
+    obj = await c.send(new m.GetObjectCommand({ Bucket: match[1], Key: match[2] }));
+  } catch (e) {
+    // Without permission to list the bucket, S3 answers "Access Denied" for a file that isn't there.
+    const status = e.$metadata?.httpStatusCode;
+    if (e.name === 'NoSuchKey' || e.name === 'AccessDenied' || status === 403 || status === 404) {
+      throw new HttpError(410, `That backup's file is no longer in the S3 bucket (${b.location}), or the app may no longer read it. Delete the entry to tidy the list.`);
+    }
+    throw e;
+  }
   const tmp = path.join(os.tmpdir(), `restore-${Date.now()}-${path.basename(b.filename)}`);
   await pipeline(obj.Body, fs.createWriteStream(tmp));
   return { path: tmp, temp: true };
@@ -224,6 +236,8 @@ export async function deleteBackupFile(b) {
   await c.send(new m.DeleteObjectCommand({ Bucket: match[1], Key: match[2] }));
 }
 
+const KEPT_TABLES = ['job_runs', 'checklist_marks'];
+
 /** Replace the database contents with a backup, then tell devices to re-download. */
 export async function restoreBackup(b) {
   const file = await fetchBackupFile(b);
@@ -233,6 +247,9 @@ export async function restoreBackup(b) {
   const { rows: activity } = await query('SELECT * FROM audit_log ORDER BY id');
   // And how many backups to keep: restoring old data shouldn't quietly change what gets deleted.
   const keep = await getKeep();
+  // Likewise the record of background jobs and the release checklist, which are about this server, not the data.
+  const kept = {};
+  for (const t of KEPT_TABLES) kept[t] = (await query(`SELECT coalesce(json_agg(x), '[]') AS rows FROM ${t} x`)).rows[0].rows;
   try {
     await run('pg_restore', ['--clean', '--if-exists', '--no-owner', '--no-privileges', '--single-transaction',
       '--dbname', env.DATABASE_URL, file.path]);
@@ -248,6 +265,11 @@ export async function restoreBackup(b) {
     }
     await query("SELECT setval(pg_get_serial_sequence('backups','id'), GREATEST((SELECT max(id) FROM backups), 1))");
     await setKeep(keep);
+    for (const t of KEPT_TABLES) {
+      await query(`TRUNCATE ${t}`);
+      await query(`INSERT INTO ${t} SELECT * FROM json_populate_recordset(null::${t}, $1)`, [JSON.stringify(kept[t])]);
+    }
+    await query("SELECT setval(pg_get_serial_sequence('job_runs','id'), GREATEST((SELECT max(id) FROM job_runs), 1))");
     await query('TRUNCATE audit_log');
     for (const r of activity) {
       await query('INSERT INTO audit_log (id,at,actor,action,target,detail,ip) VALUES ($1,$2,$3,$4,$5,$6,$7)',
@@ -267,36 +289,20 @@ export function backupSchedule() {
   return /^([01]?\d|2[0-3]):[0-5]\d$/.test(t) ? `daily at ${t}` : 'off';
 }
 
-export function startBackupSchedule() {
+/** When the next scheduled backup is due after `now`, or null when scheduled backups are off. */
+export function nextBackupAt(now = new Date()) {
   const t = (env.BACKUP_TIME ?? '02:00').trim();
-  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) {
-    if (t && t !== 'off') console.warn(`BACKUP_TIME "${t}" is not HH:MM; scheduled backups are off.`);
-    return;
-  }
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) return null;
   const [h, mi] = t.split(':').map(Number);
-  const scheduleNext = () => {
-    const now = new Date();
-    const next = new Date(now);
-    next.setHours(h, mi, 0, 0);
-    if (next <= now) next.setDate(next.getDate() + 1);
-    setTimeout(async () => {
-      try {
-        const results = await runBackup({ createdBy: 'schedule' });
-        for (const r of results) {
-          console.log(`Scheduled backup to ${r.target}: ${r.status} ${r.location || ''} ${r.error || ''}`);
-          if (r.status !== 'ok') await logError('job', new Error(`Scheduled backup to ${r.target} failed: ${r.error}`), { job: 'scheduled backup' });
-        }
-      } catch (e) {
-        console.error('Scheduled backup failed:', e);
-        await logError('job', e, { job: 'scheduled backup' });
-      }
-      scheduleNext();
-    }, next - now);
-  };
-  scheduleNext();
-  console.log(`Scheduled backups: daily at ${t} (${env.TZ || 'server time'})`);
+  const next = new Date(now);
+  next.setHours(h, mi, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next;
 }
-
+export function warnAboutBackupTime() {
+  const t = (env.BACKUP_TIME ?? '02:00').trim();
+  if (t && t !== 'off' && !nextBackupAt()) console.warn(`BACKUP_TIME "${t}" is not HH:MM; scheduled backups are off.`);
+}
 
 // User report PDFs are separate from rotating database dumps and never auto-pruned.
 export async function putReportObject(Key, Body) {

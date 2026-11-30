@@ -15,3 +15,11 @@ Project-specific rules for AI agents (Claude, Codex, etc.) working on this repo.
   match: the root, `client/`, `server/` and `e2e/` `package.json` files, the version
   badge and the `/api/health` example in `README.md`, and a new dated entry
   in `CHANGELOG.md` (moving what was under `[Unreleased]` into it).
+
+## Changelog "Try it" lines
+
+- End each dated `CHANGELOG.md` entry with a `### Try it` list: short steps a
+  person can follow in the app to check that day's changes. They become the
+  release checklist (Settings → Release checklist), and the Status page shows
+  them until they're marked. Lines are matched by their text, so rewording a
+  line in an entry that's already released clears its marks.

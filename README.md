@@ -161,9 +161,11 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 **Connecting.** In the app go to Settings → Claude connector and copy the address shown (your site's address followed by `/mcp`). In Claude, add a custom connector with that address. Claude opens a Mileage Tracker sign-in page; sign in as an administrator (with your two-step code if you use one) and it's connected. There is no token to create or paste. The site must be on HTTPS, and `APP_URL` should be set to its public address (or `TRUST_PROXY=true` behind a proxy) so the addresses the connector gives out are right.
 
-**What Claude can see.** The app's status, the error log, the activity log, backups and the list of users. It never sees anyone's journeys, fuel or receipts.
+**What Claude can see.** The app's status (with the same "Needs attention" list as the Status page), the error log, the activity log, backups, scheduled jobs, the release checklist and the list of users. It never sees anyone's journeys, fuel or receipts.
 
-**Errors.** The app now keeps an error log for this: failures on the server, in background jobs (scheduled backups, email) and crashes in the app on people's phones. Repeats are counted on one entry and entries are kept for 90 days.
+**Errors.** The app keeps an error log: failures on the server, in background jobs (scheduled backups, email) and crashes in the app on people's phones. Repeats are counted on one entry and entries are kept for 90 days. Admins read and resolve them on Settings → Error log too.
+
+**Release checklist.** Claude can read the "Try it" lines for each release and record its own Pass or Fail with a note (`save_check`, which needs "Let Claude suggest and request changes"). That is shown next to your own mark on Settings → Release checklist and never replaces it.
 
 **Changes need your approval.** With "Let Claude suggest and request changes" switched on, Claude can ask for a backup to be run, the number of backups to keep to be changed, an account to be blocked from or allowed to sign in, or an error to be marked resolved. A request does nothing by itself: it waits under "Waiting for you" on that screen with what will happen and why, until an administrator approves or rejects it. Everything is recorded in the activity log.
 
@@ -172,6 +174,16 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 **Disconnecting.** Settings → Claude connector lists what is connected, by whom and when it was last used; Disconnect cuts it off at once. A connection also stops working if the administrator who made it is blocked or stops being an administrator. Restoring a backup disconnects Claude and puts requests and suggestions back to how they were at the time of the backup.
 
 ## Admin tasks
+
+Settings → Administration has, besides Users, Backups, the Activity log and the Claude connector:
+
+- **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and the release checklist. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
+- **Error log.** Each error with how often it happened, first and last seen, what was happening (page, person, version, device) and the stack. Resolve it once it's dealt with; it comes back by itself if it happens again.
+- **Scheduled jobs.** The daily backup (at `BACKUP_TIME`) and the daily tidy-ups of unused receipt photos and expired sign-in records, with the next run, the last result, earlier runs and Run now. The tidy-ups also run when the server starts.
+- **Release checklist.** The `### Try it` lines under each version in `CHANGELOG.md`. Try each one after an update and mark it Pass or Fail, with a note. Press the mark again to clear it.
+
+Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
+
 
 - **Locked out?** Create or reset an admin from the server:
   `docker compose exec app npm run create-admin -- admin 'new-password'`
@@ -228,7 +240,10 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/connector.js Claude connector: sign-in page (OAuth), MCP tools, admin endpoints
   src/changes.js   The changes Claude can ask for, applied when an admin approves
   src/mail.js      SMTP for password reset emails
-  src/backup.js    pg_dump / pg_restore, local + S3, daily schedule
+  src/backup.js    pg_dump / pg_restore, local + S3
+  src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
+  src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
+  src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
   src/schema.sql   Tables; applied automatically at start
 client/            React PWA built with esbuild
   src/store.js     IndexedDB offline store

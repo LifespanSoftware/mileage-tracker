@@ -18,6 +18,46 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Keyboard shortcuts: Ctrl+S (⌘S on a Mac) saves what you're working on, as
   its Save button would, instead of the browser saving the page. `/`, Ctrl+K
   or Ctrl+F goes to the search box on Journeys and Fuel; Esc clears it.
+- Status page (Settings, Status) for admins. It starts with what needs
+  attention: unresolved errors, a failed or overdue backup, a failed job, a
+  nearly full disk, changes from Claude waiting for approval, and the release
+  checklist. Then the version, uptime, database and disk. Settings shows how
+  many things need attention next to the link.
+- Error log screen (Settings, Error log): errors grouped with how often they
+  happened, first and last seen, what was happening and the stack. Resolve
+  one when it's dealt with; it comes back if it happens again.
+- Scheduled jobs screen (Settings, Scheduled jobs): the daily backup and the
+  two tidy-ups, with their schedule, next run, last result and recent runs,
+  and Run now. The Claude connector can read them with `scheduled_jobs`.
+- What's new: the changelog in the app, opened from the version number at the
+  bottom of Settings. It is read from the same place as the version.
+- Release checklist (Settings, Release checklist): the "Try it" lines under
+  each version in this changelog, each marked Pass or Fail with a note. The
+  Claude connector reads them with `checklist` and records its own checks
+  with `save_check`, shown beside the person's mark without replacing it.
+
+### Changed
+
+- Downloading or restoring a backup whose file has gone (from the backup
+  folder or the S3 bucket) now says so plainly instead of showing the storage
+  service's "Access Denied.", and is no longer logged as a server error.
+- Job runs and checklist marks are kept as they are when a backup is
+  restored, like the backup history and activity log.
+
+### Try it
+
+- On Journeys, type `/` and part of a journey's description: only matching
+  journeys show, with their count and miles. Esc clears the search.
+- Open a journey, change its description and press Ctrl+S (⌘S on a Mac): it
+  saves and the sheet closes, without the browser's Save page window.
+- Settings shows how many things need attention next to Status, and the
+  Status page lists them with a link to each.
+- On the Error log, resolve an error: it moves to Resolved and the Status
+  page count goes down.
+- On Scheduled jobs, press Run now on "Tidy receipt photos": the run appears
+  with its result and time.
+- Tap the version number at the bottom of Settings: What's new lists this
+  release.
 
 ## [1.2.2] - 2026-11-29
 

@@ -246,3 +246,29 @@ CREATE TABLE IF NOT EXISTS suggestions (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Background jobs (Settings, Scheduled jobs): one row per run, newest 50 kept for each job.
+CREATE TABLE IF NOT EXISTS job_runs (
+  id          BIGSERIAL PRIMARY KEY,
+  job         TEXT NOT NULL,
+  trigger     TEXT NOT NULL,                     -- 'schedule', 'start', or the admin who pressed Run now
+  started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  status      TEXT NOT NULL DEFAULT 'running',   -- running | ok | failed
+  result      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job, id DESC);
+
+-- The release checklist: each "### Try it" line in CHANGELOG.md, marked Pass or Fail by a person
+-- in the app, and separately by Claude through the connector. Lines are matched by a hash of their text.
+CREATE TABLE IF NOT EXISTS checklist_marks (
+  version   TEXT NOT NULL,
+  line_key  TEXT NOT NULL,
+  checker   TEXT NOT NULL,                       -- 'person' | 'claude'
+  line      TEXT NOT NULL,
+  result    TEXT NOT NULL,                       -- pass | fail
+  note      TEXT NOT NULL DEFAULT '',
+  marked_by TEXT NOT NULL DEFAULT '',
+  marked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (version, line_key, checker)
+);

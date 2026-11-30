@@ -3,9 +3,9 @@ import { api, downloadWithAuth, OfflineError } from '../api.js';
 import { Field, Sheet, useToast } from '../ui.jsx';
 import { fmtDate, plural } from '../util.js';
 
-const errText = (e) => (e instanceof OfflineError ? 'Administration needs an internet connection' : e.message);
+export const errText = (e) => (e instanceof OfflineError ? 'Administration needs an internet connection' : e.message);
 
-function useLoad(path) {
+export function useLoad(path) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(async () => {

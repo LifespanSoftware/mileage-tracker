@@ -19,6 +19,8 @@ WORKDIR /app
 COPY server/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY server/src ./src
+# Shown in the app (What's new) and read for the release checklist.
+COPY CHANGELOG.md ./CHANGELOG.md
 COPY --from=client /client/dist ./public
 ENV NODE_ENV=production PORT=3000 BACKUP_DIR=/backups TZ=Europe/London
 RUN mkdir -p /backups && chown node:node /backups

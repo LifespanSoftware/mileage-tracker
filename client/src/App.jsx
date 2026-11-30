@@ -14,6 +14,8 @@ import { ReportScreen } from './screens/Report.jsx';
 import { MoreScreen, useSyncStatus } from './screens/More.jsx';
 import { UsersScreen, BackupsScreen, ActivityScreen } from './screens/Admin.jsx';
 import { ConnectorScreen } from './screens/Connector.jsx';
+import { StatusScreen, ErrorLogScreen, JobsScreen, ChecklistScreen } from './screens/Status.jsx';
+import { ChangelogScreen } from './screens/Changelog.jsx';
 
 const TABS = [
   { id: 'log', label: 'Log', icon: 'log' },
@@ -23,7 +25,12 @@ const TABS = [
   { id: 'report', label: 'Report', icon: 'report' },
   { id: 'more', label: 'Settings', icon: 'more' },
 ];
-const SUBPAGES = { users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more' };
+const SUBPAGES = {
+  users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more',
+  status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more',
+};
+// Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
+const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog'];
 // A password reset link from an email: #reset?token=…
 const resetTokenInUrl = () => (location.hash.startsWith('#reset?') ? new URLSearchParams(location.hash.slice(7)).get('token') : null);
 
@@ -117,7 +124,7 @@ function Shell({ user, setUser, signOut }) {
   const status = useSyncStatus();
   const claimStartDay = meta.claimStartDay || 1;
   const tab = SUBPAGES[route] || (TABS.some((t) => t.id === route) ? route : 'log');
-  const page = route === 'report-archive' || route === 'company-dates' || (SUBPAGES[route] && user.isAdmin) ? route : tab;
+  const page = FOR_EVERYONE.includes(route) || (SUBPAGES[route] && user.isAdmin) ? route : tab;
 
   return (
     <div className="app">
@@ -137,6 +144,11 @@ function Shell({ user, setUser, signOut }) {
         {page === 'backups' && <BackupsScreen back={() => go('more')} />}
         {page === 'activity' && <ActivityScreen back={() => go('more')} />}
         {page === 'connector' && <ConnectorScreen back={() => go('more')} />}
+        {page === 'status' && <StatusScreen back={() => go('more')} />}
+        {page === 'errors' && <ErrorLogScreen back={() => go('more')} />}
+        {page === 'jobs' && <JobsScreen back={() => go('more')} />}
+        {page === 'checklist' && <ChecklistScreen back={() => go('more')} />}
+        {page === 'changelog' && <ChangelogScreen back={() => go('more')} />}
       </main>
       <nav className="tabbar" aria-label="Main">
         {TABS.map((t) => (

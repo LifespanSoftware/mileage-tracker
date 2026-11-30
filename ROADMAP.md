@@ -23,15 +23,6 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-- **Error log screen with Resolve (core).** Errors are only visible through
-  the Claude connector today. Show them in Administration, grouped with a
-  count, first and last seen and the stack, with Resolve (the server side
-  already reopens a resolved error that comes back). Copy the screen from
-  GameHubbie (`src/components/AdminErrorLog.tsx`).
-- **Status page with "Needs attention" (core).** An admin page that starts
-  with what needs attention (new errors, failed backups, low disk), then
-  version, uptime, disk and database. Copy from the Knowledge Bank or
-  LoopyKin.
 - **Keys set on the admin page and stored encrypted (core).** SMTP and S3
   credentials are environment variables today. Set them in Administration,
   stored encrypted (AES-256-GCM) and never shown again. Copy from the
@@ -40,18 +31,6 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 - **SMB share as a backup destination (core).** Backups go to a local
   folder and S3. Add an SMB share, with a Test button for each destination.
   Copy from the Knowledge Bank or Marquee (`src/backup.js`).
-- **Scheduled jobs list with "Run now" (core).** List every background job
-  (the daily backup today) with last run, next run and result, and a Run now
-  button, plus a `scheduled_jobs` connector tool. Copy from the CMS
-  (`src/pages/AdminScheduledJobs.tsx`) or DueBright.
-- **In-app changelog (core).** The version is shown, the changelog isn't.
-  Show `CHANGELOG.md` in the app, read from the same source as the version.
-  Copy from LoopyKin or the CMS (`src/pages/VersionHistory.tsx`).
-- **Daily "Try it" checklist with Pass/Fail (core).** Each day in
-  `CHANGELOG.md` ends with `### Try it` lines; the app shows them with
-  Pass/Fail, and the connector's `checklist` and `save_check` read and test
-  them. Copy from the Knowledge Bank (`src/checklist.ts`) or Marquee
-  (`src/checks.js`).
 - **Knowledge Bank hub (core).** Send feedback and lasting facts to the
   Knowledge Bank (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`), and send any
   AI calls through the hub if AI is added. Copy from Marquee

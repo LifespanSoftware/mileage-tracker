@@ -120,7 +120,7 @@ By default the container gets a copy of the Docker image running on Dokploy, so 
 Everything can also be given on the command line (`--help` lists the options), and `-y` runs without questions, with `SUDO_PASSWORD` and `GITHUB_TOKEN` in the environment. `--plain` asks in the terminal instead of dialogs.
 
 - Nothing on the Dokploy server is stopped or changed.
-- `JWT_SECRET`, `TZ` and the mail settings are copied, so everyone stays signed in. S3 settings are not: the copy backs up to its own volume. If it replaces the Dokploy installation, add the S3 settings to `/opt/mileage-tracker/.env` in the container only after the old one is switched off, or each will delete the other's backups.
+- `JWT_SECRET` (and `SETTINGS_KEY`, if set), `TZ` and the mail settings are copied, so everyone stays signed in and email passwords saved on Site settings still work. S3 is not: neither the environment variables nor the S3 bucket and keys saved on Site settings. The copy backs up to its own volume, and its backup history starts empty. If it replaces the Dokploy installation, set S3 on the copy's Site settings only after the old one is switched off, or each will delete the other's backups. The site address and maintenance mode saved on Site settings aren't copied either.
 - Phones need HTTPS. Put the container behind a proxy or tunnel with a domain, then set `APP_URL` and `TRUST_PROXY=true` in `.env`.
 - If sudo on the Dokploy server is set to require a terminal (`requiretty`), the script can't use it; add the user to the `docker` group instead.
 

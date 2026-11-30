@@ -51,6 +51,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The Proxmox script no longer copies the S3 bucket and keys, site address or
+  maintenance mode saved on Site settings, clears the copied backup history,
+  and carries `SETTINGS_KEY` over so saved email passwords still work.
 - Downloading or restoring a backup whose file has gone (from the backup
   folder or the S3 bucket) now says so plainly instead of showing the storage
   service's "Access Denied.", and is no longer logged as a server error.

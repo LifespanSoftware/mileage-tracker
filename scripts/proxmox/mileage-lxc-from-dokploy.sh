@@ -17,8 +17,10 @@
 #      Postgres of the same major version, and starts the app on port 3000.
 #
 # The Dokploy installation is only read from: nothing there is stopped or changed.
-# S3 settings are NOT copied, so the new copy can never delete the live installation's
-# backups ("Backups to keep" prunes the bucket). It backs up to its own local volume.
+# S3 settings are NOT copied (neither the environment variables nor S3 settings saved on Site settings),
+# so the new copy can never delete the live installation's backups ("Backups to keep" prunes the
+# bucket). It backs up to its own local volume. Maintenance mode and the site address saved on Site
+# settings aren't copied either, and the backup history (which lists the old server's files) is cleared.
 #
 # Getting this script from a private repository (the token is read without echoing it):
 #   read -rsp "GitHub token: " GITHUB_TOKEN; echo; export GITHUB_TOKEN
@@ -61,7 +63,8 @@ ASSUME_YES=${ASSUME_YES:-0}
 UI=${UI:-auto}                        # auto (dialogs when possible) | plain
 
 # Settings copied from the live app. JWT_SECRET keeps everyone signed in.
-COPY_VARS=(JWT_SECRET TZ SESSION_DAYS BACKUP_TIME SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM)
+# SETTINGS_KEY (if set) decrypts the passwords saved on Site settings, which come across in the database.
+COPY_VARS=(JWT_SECRET SETTINGS_KEY TZ SESSION_DAYS BACKUP_TIME SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS SMTP_FROM)
 
 usage() {
   cat <<'EOF'
@@ -664,7 +667,20 @@ case $1 in
     docker compose run --rm --no-deps -T app \
       pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction \
       --dbname "postgresql://mileage:${POSTGRES_PASSWORD}@db:5432/mileage" <restore/mileage.dump
-    rm -f restore/mileage.dump ;;
+    rm -f restore/mileage.dump
+    # This is a new server. Settings saved on the old one's Site settings that are about that server
+    # come out: its address, its S3 bucket and keys (or this copy could delete the old one's backups),
+    # and maintenance mode (often on while moving). The backup history lists the old server's files, so
+    # it goes too. Email settings and everything else stay.
+    docker compose exec -T db psql -U mileage -d mileage -v ON_ERROR_STOP=1 -q -c '
+      DO $$ BEGIN
+        IF to_regclass($t$site_settings$t$) IS NOT NULL THEN
+          DELETE FROM site_settings WHERE key IN ($k$APP_URL$k$, $k$BACKUP_TARGET$k$, $k$S3_BUCKET$k$, $k$S3_REGION$k$,
+            $k$S3_ENDPOINT$k$, $k$S3_PREFIX$k$, $k$S3_FORCE_PATH_STYLE$k$, $k$S3_SSE$k$, $k$AWS_ACCESS_KEY_ID$k$,
+            $k$AWS_SECRET_ACCESS_KEY$k$, $k$MAINTENANCE_MODE$k$, $k$MAINTENANCE_MESSAGE$k$);
+        END IF;
+      END $$;
+      DELETE FROM backups;' ;;
   app)  # $2 port
     docker compose up -d app
     for i in $(seq 1 60); do
@@ -755,7 +771,7 @@ cat <<EOF
     /opt/mileage-tracker/.env and run:
       ${D}pct exec $CTID -- docker compose -f /opt/mileage-tracker/docker-compose.yml up -d${N}
   • Backups go to the container's own "backups" volume. S3 was not copied, on purpose:
-    if this copy replaces the Dokploy one, add the S3 settings to .env only after the
+    if this copy replaces the Dokploy one, set S3 on Settings, Site settings only after the
     old installation is switched off, so the two never delete each other's backups.
   • Claude sessions connected to the live address keep talking to the live installation.
   • Logs: ${D}pct exec $CTID -- docker compose -f /opt/mileage-tracker/docker-compose.yml logs -f app${N}

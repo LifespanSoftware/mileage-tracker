@@ -69,6 +69,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Signed-in devices (Settings, Signed-in devices): where you're signed in,
   with Sign out for one device or all the others. Sign out now ends the
   session on the server too.
+- Deploy keys for the updater: on a private repository it can read GitHub
+  with a read-only SSH deploy key made on the container, instead of a
+  personal token. `mileage-update deploy-key` makes the key, shows it to add
+  under the repository's Settings, Deploy keys, checks it works and then
+  removes the old token. The Proxmox script offers a deploy key when only
+  the updater needs GitHub (`--deploy-key`). The Status page shows how the
+  updater signs in to GitHub and the key to copy.
 
 ### Changed
 
@@ -118,6 +125,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   after the next error: it shows a count and the email arrives.
 - On Status, Updates shows the running version and the newest on GitHub;
   Check now updates "checked" within two minutes.
+- On the container, run `mileage-update deploy-key`, add the key it shows to
+  the repository's Deploy keys and press Enter: it says the key works, and
+  Status shows GitHub access as "Deploy key (read-only)".
 
 ## [1.2.2] - 2026-11-29
 

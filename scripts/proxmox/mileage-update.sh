@@ -3,7 +3,10 @@
 # It runs on the container itself (not inside Docker), so the app never needs control of Docker.
 #
 #   mileage-update install        set it up: shared folder, systemd timer, compose volume (run once, as root)
-#   mileage-update set-token      store a GitHub token read from standard input (for a private repository)
+#   mileage-update deploy-key     make a read-only SSH deploy key for a private repository and show it to add
+#                                 to GitHub (used instead of a token; removes the token once the key works)
+#   mileage-update set-token      store a GitHub token read from standard input (the older way, for a private
+#                                 repository; a deploy key is used instead when there is one)
 #   mileage-update check          see whether a newer version is on GitHub
 #   mileage-update update         install the newest version now
 #   mileage-update status         show what the app sees
@@ -22,6 +25,11 @@ APP=${MU_APP:-/opt/mileage-tracker}
 SRC=$APP/src
 STATE=${MU_STATE:-/var/lib/mileage-updates}
 TOKEN_FILE=${MU_TOKEN_FILE:-/etc/mileage-update/token}
+KEY_FILE=${MU_KEY_FILE:-/etc/mileage-update/deploy_key}
+KNOWN_HOSTS=${MU_KNOWN_HOSTS:-/etc/mileage-update/known_hosts}
+# GitHub's published SSH host key (github.com → Settings → SSH keys docs, "GitHub's SSH key fingerprints"),
+# so the first connection can't be to an impostor. If GitHub ever changes it, update this line.
+GITHUB_HOST_KEY='github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 BIN=${MU_BIN:-/usr/local/bin/mileage-update}
 PRE=$APP/pre-update
 REPO_DEFAULT=https://github.com/LifespanSoftware/mileage-tracker.git
@@ -53,9 +61,10 @@ write_status() { # write_status STATE
     printf '"lastUpdate":{"at":%s,"ok":%s,"from":%s,"to":%s,"message":%s,"by":%s},' \
       "$(json "$(recall last_at)")" "$( [[ $(recall last_ok) == yes ]] && echo true || echo false)" \
       "$(json "$(recall last_from)")" "$(json "$(recall last_to)")" "$(json "$(recall last_message)")" "$(json "$(recall last_by)")"
-    printf '"mode":%s,"time":%s,"branch":%s,"repo":%s,"token":%s,"updater":%s}\n' \
+    printf '"mode":%s,"time":%s,"branch":%s,"repo":%s,"token":%s,"auth":%s,"deployKey":%s,"updater":%s}\n' \
       "$(json "$(mode)")" "$(json "$(update_time)")" "$(json "$(branch)")" "$(json "$(repo)")" \
-      "$( [[ -s $TOKEN_FILE ]] && echo true || echo false)" "$(json "2")"
+      "$( [[ -s $TOKEN_FILE ]] && echo true || echo false)" "$(json "$(auth_kind)")" \
+      "$(json "$(cat "$KEY_FILE.pub" 2>/dev/null || true)")" "$(json "3")"
   } >"$tmp"
   chmod 644 "$tmp"
   mv "$tmp" "$STATE/status.json"
@@ -74,10 +83,33 @@ update_available() {
   if [[ -n $installed ]]; then [[ $latest != "$installed" ]]; else [[ $(recall latest_version) != "$(current_version)" ]]; fi
 }
 
-# git with the token (if there is one) in an HTTP header given through the environment: never on a command
-# line, never saved in the repository's config.
+# How the updater signs in to GitHub: a deploy key (preferred), a token, or not at all (a public repository).
+auth_kind() {
+  if [[ -s $KEY_FILE ]] && ssh_repo >/dev/null; then echo deploy-key
+  elif [[ -s $TOKEN_FILE ]]; then echo token
+  else echo none; fi
+}
+# The repository's SSH address, for the deploy key: git@github.com:owner/name.git
+ssh_repo() {
+  local r; r=$(repo)
+  if [[ $r =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$ ]]; then
+    echo "git@github.com:${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}.git"
+  elif [[ $r =~ ^(ssh://)?git@github\.com[:/] ]]; then echo "$r"
+  else return 1; fi
+}
+# Where to fetch from: the SSH address with a deploy key, otherwise the address as given.
+fetch_url() { if [[ $(auth_kind) == deploy-key ]]; then ssh_repo; else repo; fi; }
+
+# git with the deploy key or the token. The key is used only for this repository, with GitHub's host key
+# pinned. The token goes in an HTTP header given through the environment: never on a command line, never
+# saved in the repository's config.
 git_auth() {
-  if [[ -s $TOKEN_FILE ]]; then
+  local kind; kind=$(auth_kind)
+  if [[ $kind == deploy-key ]]; then
+    [[ -s $KNOWN_HOSTS ]] || printf '%s\n' "$GITHUB_HOST_KEY" >"$KNOWN_HOSTS"
+    GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20" \
+      git "$@"
+  elif [[ $kind == token ]]; then
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$(tr -d '[:space:]' <"$TOKEN_FILE")" | base64 -w0)" \
       git "$@"
@@ -91,13 +123,19 @@ do_check() {
   mkdir -p "$SRC"
   [[ -d $SRC/.git ]] || git -C "$SRC" init -q
   local err
-  if err=$(git_auth -C "$SRC" fetch -q --depth 1 "$(repo)" "$(branch)" 2>&1); then
+  if err=$(git_auth -C "$SRC" fetch -q --depth 1 "$(fetch_url)" "$(branch)" 2>&1); then
     remember latest_sha "$(git -C "$SRC" rev-parse FETCH_HEAD)"
     remember latest_version "$(git -C "$SRC" show FETCH_HEAD:server/package.json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n1)"
     remember check_error ''
   else
-    if grep -qiE 'authentication|could not read Username|403|not found' <<<"$err"; then
-      remember check_error "GitHub refused: the repository is private or the token is wrong. Set one with: mileage-update set-token"
+    if grep -qiE 'Host key verification failed|REMOTE HOST IDENTIFICATION' <<<"$err"; then
+      remember check_error "GitHub's SSH host key didn't match the one the updater expects. Check GitHub's published fingerprints before changing $KNOWN_HOSTS."
+    elif grep -qiE 'connection timed out|connection refused|port 22' <<<"$err"; then
+      remember check_error "Couldn't reach GitHub over SSH: $(grep -m1 -iE 'ssh:|connect' <<<"$err" || tail -n 1 <<<"$err"). The container needs outgoing port 22 to github.com."
+    elif [[ $(auth_kind) == deploy-key ]] && grep -qiE 'permission denied|publickey|not found|could not read from remote' <<<"$err"; then
+      remember check_error "GitHub refused the deploy key: add it to the repository (Settings, Deploy keys). Show it with: mileage-update deploy-key"
+    elif grep -qiE 'authentication|could not read Username|403|not found' <<<"$err"; then
+      remember check_error "GitHub refused: the repository is private or the token is wrong. Make a deploy key with: mileage-update deploy-key"
     else
       remember check_error "$(tail -n 1 <<<"$err")"
     fi
@@ -217,6 +255,44 @@ cmd_set_token() {
   echo "Token saved in $TOKEN_FILE"
 }
 
+# A read-only deploy key for the repository: made once, shown to add on GitHub, then tried. Once it works
+# the token (if there was one) is removed, since the key replaces it.
+cmd_deploy_key() {
+  [[ $EUID -eq 0 || -n ${MU_KEY_FILE:-} ]] || { echo "Run as root." >&2; exit 1; }
+  local slug; slug=$(ssh_repo) || { echo "$(repo) isn't a GitHub repository, so a deploy key can't be used." >&2; exit 1; }
+  slug=${slug#*github.com[:/]}; slug=${slug%.git}
+  command -v ssh-keygen >/dev/null || apt-get install -y -q openssh-client >/dev/null
+  mkdir -p "$(dirname "$KEY_FILE")" && chmod 700 "$(dirname "$KEY_FILE")"
+  if [[ ! -s $KEY_FILE ]]; then
+    ssh-keygen -q -t ed25519 -N '' -C "mileage-update@$(hostname)" -f "$KEY_FILE"
+    echo "Made a new deploy key."
+  fi
+  printf '%s\n' "$GITHUB_HOST_KEY" >"$KNOWN_HOSTS"
+  cat <<MSG
+
+Add this key to GitHub: https://github.com/$slug/settings/keys/new
+  Title: Mileage Tracker updater ($(hostname))
+  Key:   $(cat "$KEY_FILE.pub")
+Leave "Allow write access" off: the updater only reads.
+
+MSG
+  if [[ -t 0 && ${1:-} != --no-wait ]]; then
+    read -rp "Press Enter once it's added (Ctrl+C to do it later)... " _
+  else
+    echo "Once it's added, run: mileage-update check"; write_status idle; return 0
+  fi
+  exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9
+  do_check
+  if [[ -n $(recall check_error) ]]; then
+    echo "Not working yet: $(recall check_error)" >&2; exit 1
+  fi
+  echo "The deploy key works: version $(recall latest_version) is on GitHub."
+  if [[ -s $TOKEN_FILE ]]; then
+    rm -f "$TOKEN_FILE"; write_status idle
+    echo "The GitHub token isn't needed any more and has been removed. You can delete it on GitHub too."
+  fi
+}
+
 # The timer: answer a request from the app, otherwise check now and then and install at the set time.
 cmd_tick() {
   local request=$STATE/request
@@ -249,6 +325,7 @@ cmd_tick() {
 
 case ${1:-tick} in
   install) cmd_install ;;
+  deploy-key) cmd_deploy_key "${2:-}" ;;
   set-token) cmd_set_token ;;
   check) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_check; cat "$STATE/status.json" ;;
   update) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_update "${SUDO_USER:-root} on the container" ;;

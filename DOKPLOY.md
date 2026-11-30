@@ -119,7 +119,15 @@ By default the container gets a copy of the Docker image running on Dokploy, so 
 
 Everything can also be given on the command line (`--help` lists the options), and `-y` runs without questions, with `SUDO_PASSWORD` and `GITHUB_TOKEN` in the environment. `--plain` asks in the terminal instead of dialogs.
 
-**Updates.** The script asks whether to install the updater (`scripts/proxmox/mileage-update.sh`, recommended). It runs on the container itself, outside Docker, every two minutes. It checks GitHub every six hours, answers Check now and Update now on the app's Status page, and, if you choose on Site settings, installs new versions itself at a set time. Each update backs up the database to `/opt/mileage-tracker/pre-update`, rebuilds and restarts the app, and goes back to the previous version by itself if the new one doesn't start. A private repository needs the GitHub token; the updater keeps it in `/etc/mileage-update/token`, readable by root only. To add the updater to a container made before it existed:
+**Updates.** The script asks whether to install the updater (`scripts/proxmox/mileage-update.sh`, recommended). It runs on the container itself, outside Docker, every two minutes. It checks GitHub every six hours, answers Check now and Update now on the app's Status page, and, if you choose on Site settings, installs new versions itself at a set time. Each update backs up the database to `/opt/mileage-tracker/pre-update`, rebuilds and restarts the app, and goes back to the previous version by itself if the new one doesn't start. For a private repository the script offers a **deploy key** (recommended): an SSH key made on the container, added to the repository under Settings → Deploy keys with write access left off. It can only read this one repository and isn't tied to your GitHub account, unlike a token. The script shows the key, waits while you add it, and checks it works. The key stays on the container in `/etc/mileage-update/deploy_key`, readable by root only, and the container needs outgoing SSH (port 22) to github.com. A token still works too; the updater keeps it in `/etc/mileage-update/token`.
+
+To switch a container that uses a token over to a deploy key, run this on the Proxmox host and follow what it says; once the key works it removes the token, which you can then delete on GitHub:
+
+```bash
+pct exec <container id> -- /usr/local/bin/mileage-update deploy-key
+```
+
+To add the updater to a container made before it existed:
 
 ```bash
 bash mileage-lxc-from-dokploy.sh --add-updater <container id>

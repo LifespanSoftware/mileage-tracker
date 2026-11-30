@@ -134,12 +134,26 @@ function Updates({ u, version, onChange }) {
           </dd>
         </div>
         <div><dt>Mode</dt><dd>{MODE[u.mode] || u.mode}{u.mode === 'auto' ? `, at ${u.time}` : ''} · <a href="#site-settings">change</a></dd></div>
+        <div>
+          <dt>GitHub access</dt>
+          <dd>
+            {u.auth === 'deploy-key' ? 'Deploy key (read-only)' : u.auth === 'token' || (!u.auth && u.token) ? 'Token' : 'None (public repository)'}
+            {u.auth !== 'deploy-key' && (u.token || u.latest?.error) && <span className="muted small"> · for a private repository, use a deploy key: on the container run <code>mileage-update deploy-key</code></span>}
+          </dd>
+        </div>
         {u.lastUpdate?.at && (
           <div><dt>Last update</dt><dd className={u.lastUpdate.ok ? '' : 'warn-text'}>{u.lastUpdate.message} <span className="muted small">({when(u.lastUpdate.at)}{u.lastUpdate.by ? `, ${u.lastUpdate.by}` : ''})</span></dd></div>
         )}
       </dl>
       {u.available && !working && (
         <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={() => ask('install')}>Update to {u.latest.version}</button></div>
+      )}
+      {u.deployKey && (
+        <details>
+          <summary>Deploy key</summary>
+          <p className="muted small">If GitHub refuses it, add it to the repository: Settings, Deploy keys, Add deploy key, with "Allow write access" left off.</p>
+          <pre className="stack">{u.deployKey}</pre>
+        </details>
       )}
       {u.log && <details><summary>Update log</summary><pre className="stack">{u.log}</pre></details>}
     </section>

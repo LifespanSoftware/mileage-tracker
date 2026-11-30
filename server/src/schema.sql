@@ -296,3 +296,24 @@ CREATE TABLE IF NOT EXISTS sessions (
   revoked_at    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
+
+-- Invite by email: the account exists from the start, but nobody can sign in to it until the person
+-- follows the emailed link and chooses a password. invited_at is cleared when they do.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS invited_at TIMESTAMPTZ;
+ALTER TABLE password_resets ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'reset';  -- reset | invite
+
+-- Admin alerts (the bell on Settings, and email to the addresses on Site settings). The same alert
+-- isn't raised again while one is unread and less than a day old; repeats are counted instead.
+CREATE TABLE IF NOT EXISTS alerts (
+  id         BIGSERIAL PRIMARY KEY,
+  key        TEXT NOT NULL,                 -- what it is about, e.g. 'error:12', 'disk'
+  level      TEXT NOT NULL,                 -- error | warn | info
+  title      TEXT NOT NULL,
+  detail     TEXT NOT NULL DEFAULT '',
+  page       TEXT NOT NULL DEFAULT 'status',
+  repeats    INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_at    TIMESTAMPTZ,
+  emailed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS alerts_by_key ON alerts (key, id DESC);

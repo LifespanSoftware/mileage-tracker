@@ -5,6 +5,7 @@ import { rateForTrip } from '../calc.js';
 import { readJourneys } from '../import.js';
 import { Empty, SearchBox, Sheet, useToast } from '../ui.jsx';
 import { searchList, tripText } from '../search.js';
+import { useFeature } from '../features.js';
 import { TripForm } from './TripForm.jsx';
 import { fmtDate, fmtMiles, fmtRate, monthName, plural, uuid } from '../util.js';
 import { vehicleName } from '../vehicles.js';
@@ -101,6 +102,7 @@ function ImportJourneys({ onDone }) {
 export function TripsScreen() {
   const { liveTrips, liveRates, vehicles } = useStore();
   const [query, setQuery] = useState('');
+  const importOn = useFeature('journeyImport');
   const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -127,7 +129,7 @@ export function TripsScreen() {
       <header className="screen-head">
         <h1>Journeys</h1>
         <span className="head-actions">
-          <button type="button" className="btn btn-quiet btn-small" onClick={() => setImporting(true)}>Import</button>
+          {importOn && <button type="button" className="btn btn-quiet btn-small" onClick={() => setImporting(true)}>Import</button>}
           <button type="button" className="btn btn-primary btn-small" onClick={() => setAdding(true)}>Add journey</button>
         </span>
       </header>
@@ -144,7 +146,7 @@ export function TripsScreen() {
       )}
       {liveTrips.length === 0 && (
         <Empty title="No journeys yet">
-          <p>Log your first one from the Log tab or with Add journey. Kept them in a spreadsheet until now? Use Import.</p>
+          <p>Log your first one from the Log tab or with Add journey.{importOn && ' Kept them in a spreadsheet until now? Use Import.'}</p>
         </Empty>
       )}
 

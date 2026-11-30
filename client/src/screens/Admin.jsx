@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, downloadWithAuth, OfflineError } from '../api.js';
 import { Field, Sheet, useToast } from '../ui.jsx';
 import { fmtDate, plural } from '../util.js';
+import { useFeature } from '../features.js';
 
 export const errText = (e) => (e instanceof OfflineError ? 'Administration needs an internet connection' : e.message);
 
@@ -46,6 +47,13 @@ function UserForm({ user, me, onDone }) {
     } catch (err) { setError(errText(err)); }
   }
 
+  async function resend() {
+    try {
+      await api('POST', `/users/${user.id}/invite`);
+      toast(`Invite sent again to ${user.username}. The earlier link no longer works.`);
+    } catch (err) { setError(errText(err)); }
+  }
+
   async function remove() {
     if (!confirm(`Delete ${user.username} and all of their journeys and rates? This can't be undone, except by restoring a backup.`)) return;
     try {
@@ -81,6 +89,12 @@ function UserForm({ user, me, onDone }) {
       {user?.twoFactor && !isMe && (
         <label className="check"><input type="checkbox" checked={f.resetTwoFactor} onChange={set('resetTwoFactor')} /><span>Turn off their two-step sign-in (if they've lost their phone and recovery codes)</span></label>
       )}
+      {user?.invitePending && (
+        <p className="notice mt-s">
+          Invited, but they haven't chosen a password yet.{' '}
+          <button type="button" className="link-btn" onClick={resend}>Send the invite again</button>
+        </p>
+      )}
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="btn-row">
         {user && !isMe && <button type="button" className="btn btn-danger-quiet" onClick={remove}>Delete user</button>}
@@ -90,20 +104,61 @@ function UserForm({ user, me, onDone }) {
   );
 }
 
+function InviteForm({ onDone }) {
+  const toast = useToast();
+  const [f, setF] = useState({ username: '', displayName: '', vehicle: '', isAdmin: false });
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  async function submit(e) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await api('POST', '/users/invite', f);
+      toast(`Invite sent to ${f.username.trim().toLowerCase()}`);
+      onDone(true);
+    } catch (err) {
+      setError(errText(err));
+      if (err.status === 502) onDone(true); // the account was made; only the email failed
+    } finally { setBusy(false); }
+  }
+  return (
+    <form onSubmit={submit} noValidate>
+      <p className="muted small">They get an email with a link to choose their own password. The link works for 7 days. You never see or set their password.</p>
+      <Field label="Their email address" hint="They sign in with this">
+        {(id) => <input id={id} type="email" value={f.username} onChange={set('username')} autoCapitalize="none" autoComplete="off" spellCheck={false} />}
+      </Field>
+      <Field label="Name">{(id) => <input id={id} value={f.displayName} onChange={set('displayName')} />}</Field>
+      <Field label="Vehicle" hint="Optional.">
+        {(id) => <input id={id} value={f.vehicle} maxLength={100} onChange={set('vehicle')} placeholder="Ford Focus AB12 CDE" />}
+      </Field>
+      <label className="check"><input type="checkbox" checked={f.isAdmin} onChange={set('isAdmin')} /><span>Administrator</span></label>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="btn-row"><button type="submit" className="btn btn-primary" disabled={busy || !f.username.trim()}>{busy ? 'Sending…' : 'Send invite'}</button></div>
+    </form>
+  );
+}
+
 export function UsersScreen({ me, back }) {
   const { data, error, reload } = useLoad('/users');
   const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(false);
-  const done = (changed) => { setEditing(null); setAdding(false); if (changed) reload(); };
+  const [inviting, setInviting] = useState(false);
+  const invitesOn = useFeature('invites');
+  const done = (changed) => { setEditing(null); setAdding(false); setInviting(false); if (changed) reload(); };
 
   return (
     <div className="screen">
       <header className="screen-head">
         <button type="button" className="back" onClick={back}>Settings</button>
         <h1>Users</h1>
-        <button type="button" className="btn btn-primary btn-small" onClick={() => setAdding(true)}>Add user</button>
+        <span className="head-actions">
+          {invitesOn && <button type="button" className="btn btn-quiet btn-small" onClick={() => setInviting(true)}>Invite by email</button>}
+          <button type="button" className="btn btn-primary btn-small" onClick={() => setAdding(true)}>Add user</button>
+        </span>
       </header>
-      <p className="lede">There's no public sign-up. Create an account here and give the person their username and password.</p>
+      <p className="lede">There's no public sign-up. Invite someone by email, or create an account here and give them their username and password.</p>
       {error && <p className="notice notice-warn">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (
@@ -117,6 +172,7 @@ export function UsersScreen({ me, back }) {
                     {u.isAdmin && <em className="tag">Admin</em>}
                     {u.twoFactor && <em className="tag">Two-step</em>}
                     {!u.isActive && <em className="tag tag-off">Can't sign in</em>}
+                    {u.invitePending && <em className="tag">Invited</em>}
                   </span>
                   <span className="muted">{u.username}, {plural(u.tripCount, 'journey')}{u.lastTrip ? `, last ${fmtDate(u.lastTrip)}` : ''}</span>
                 </span>
@@ -125,6 +181,9 @@ export function UsersScreen({ me, back }) {
           ))}
         </ul>
       )}
+      <Sheet open={inviting} onClose={() => setInviting(false)} title="Invite by email">
+        {inviting && <InviteForm onDone={done} />}
+      </Sheet>
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add a user">
         {adding && <UserForm me={me} onDone={done} />}
       </Sheet>
@@ -159,6 +218,25 @@ function describe({ action, target, detail }) {
     case 'auth.password_reset': return `${target} set a new password from a reset email`;
     case 'auth.2fa_enable': return `${target} turned on two-step sign-in`;
     case 'auth.2fa_disable': return `${target} turned off two-step sign-in`;
+    case 'user.invite': return `Invited ${target}${detail?.admin ? ' as an admin' : ''}${detail?.emailed === false ? " (the email couldn't be sent)" : ''}`;
+    case 'user.invite_resent': return `Sent the invite to ${target} again`;
+    case 'auth.invite_accepted': return `${target} accepted their invite and chose a password`;
+    case 'feature.on': return `Switched on ${target}`;
+    case 'feature.off': return `Switched off ${target}`;
+    case 'settings.change': return `Changed site settings: ${target}`;
+    case 'settings.test_email': return `Sent a test email to ${target}${detail?.ok === false ? " (it couldn't be sent)" : ''}`;
+    case 'settings.test_s3': return 'Tested S3';
+    case 'settings.test_smb': return 'Tested the SMB share';
+    case 'maintenance.on': return 'Turned on maintenance mode';
+    case 'maintenance.off': return 'Turned off maintenance mode';
+    case 'auth.sign_out_device': return `${target} signed out ${detail?.device || 'a device'}`;
+    case 'auth.sign_out_others': return `${target} signed out all their other devices`;
+    case 'job.run': return `Ran ${target} now${detail?.status === 'failed' ? ` (it failed: ${detail.result})` : ''}`;
+    case 'error.resolve': return `Resolved the error "${target}"`;
+    case 'error.reopen': return `Reopened the error "${target}"`;
+    case 'checklist.mark': return `Marked "${target}" ${detail?.result === null ? 'unchecked' : detail?.result}`;
+    case 'update.check': return 'Checked for an update';
+    case 'update.install': return `Started updating${target ? ` to ${target}` : ''}`;
     case 'auth.recovery_code_used': return `${target} signed in with a recovery code`;
     default: return `${action} ${target}`.trim();
   }
@@ -208,7 +286,7 @@ export function ActivityScreen({ back }) {
 
 const size = (b) => (b === null ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const targetName = { local: 'Server folder', s3: 'S3 bucket' };
+const targetName = { local: 'Server folder', s3: 'S3 bucket', smb: 'SMB share' };
 
 export function BackupsScreen({ back }) {
   const { data, error, reload } = useLoad('/backups');
@@ -269,6 +347,8 @@ export function BackupsScreen({ back }) {
   }
 
   const cfg = data?.config;
+  // Every place that is set up, for a one-off backup to all of them.
+  const everywhere = cfg ? ['local', ...(cfg.s3 ? ['s3'] : []), ...(cfg.smb ? ['smb'] : [])] : [];
   return (
     <div className="screen">
       <header className="screen-head">
@@ -281,13 +361,15 @@ export function BackupsScreen({ back }) {
           <p>
             Automatic backups: <strong>{cfg.schedule}</strong>, to {cfg.defaultTargets.map((t) => targetName[t]).join(' and ')}.
           </p>
-          <p className="muted small">Server folder: {cfg.localDir}. S3: {cfg.s3 ? 'configured' : 'not configured'}.</p>
+          <p className="muted small">Server folder: {cfg.localDir}. S3: {cfg.s3 ? 'set up' : 'not set up'}. SMB share: {cfg.smb ? 'set up' : 'not set up'}. Change these on <a href="#site-settings">Site settings</a>.</p>
           <div className="btn-row wrap">
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => backupNow(cfg.defaultTargets)}>
               {busy ? 'Working…' : 'Back up now'}
             </button>
-            {cfg.s3 && cfg.defaultTargets.length === 1 && (
-              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => backupNow(['local', 's3'])}>Back up to both</button>
+            {everywhere.length > cfg.defaultTargets.length && (
+              <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => backupNow(everywhere)}>
+                {everywhere.length === 2 ? 'Back up to both' : 'Back up everywhere'}
+              </button>
             )}
           </div>
           <form className="mt" onSubmit={saveKeep} noValidate>
@@ -311,7 +393,7 @@ export function BackupsScreen({ back }) {
                   <p className="muted small">
                     {b.status === 'restored' ? `Restored from ${b.filename}` : `${targetName[b.target] || b.target}${b.sizeBytes ? `, ${size(b.sizeBytes)}` : ''}, by ${b.createdBy}`}
                   </p>
-                  {b.status === 'ok' && b.target === 's3' && <p className="muted small b-location">{b.location}</p>}
+                  {b.status === 'ok' && b.target !== 'local' && <p className="muted small b-location">{b.location}</p>}
                   {b.status === 'failed' && <p className="warn-text small">{b.error}</p>}
                 </div>
                 <div className="b-actions">

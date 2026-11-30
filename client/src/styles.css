@@ -392,3 +392,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .devices li:last-child { border-bottom: 0; padding-bottom: 0; }
 
 .b-location { overflow-wrap: anywhere; }
+
+/* ── Alerts and feature flags ───────────────────────────── */
+.screen-head .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 99px; color: var(--ink); }
+.screen-head .bell:hover { background: var(--blue-soft); }
+.screen-head .bell .count-badge { position: absolute; top: 2px; right: 0; margin: 0; }
+.attention li.is-read a { opacity: 0.7; }
+.flags { list-style: none; padding: 0; display: grid; gap: 6px; }
+.flags .check { align-items: flex-start; }
+.flags .check input { margin-top: 2px; }
+.flag-describe { display: block; font-weight: 400; }

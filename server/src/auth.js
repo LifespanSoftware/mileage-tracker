@@ -116,6 +116,7 @@ export function publicUser(u) {
     vehicle: u.vehicle,
     mustChangePassword: !!u.must_change_password,
     twoFactor: !!u.totp_enabled,
+    invitePending: !!u.invited_at,
     createdAt: u.created_at,
   };
 }

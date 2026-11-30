@@ -8,6 +8,7 @@ import { hashPassword } from './auth.js';
 import { api, MAX_FILE_BYTES } from './api.js';
 import { startJobs } from './jobs.js';
 import { loadSettings, maintenanceOn, maintenanceMessage } from './settings.js';
+import { writeUpdateConfig } from './updates.js';
 import { authenticate } from './auth.js';
 import './admin.js';
 import { handleConnector } from './connector.js';
@@ -105,6 +106,7 @@ async function main() {
     }
   }
   await loadSettings();
+  await writeUpdateConfig();
   await bootstrapAdmin();
   // The daily backup and tidy-ups (Settings, Scheduled jobs).
   await startJobs();

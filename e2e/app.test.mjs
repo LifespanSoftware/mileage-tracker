@@ -569,6 +569,80 @@ try {
   await devices.getByText('This device').waitFor(); // still signed in here
   step('signed-in devices listed, and the others signed out');
 
+  // ── Feature flags: switch Import off and on ──
+  await tab(tablet, 'Settings');
+  await tablet.getByRole('button', { name: /^Feature flags/ }).click();
+  const importFlag = tablet.getByRole('checkbox', { name: /Import journeys/ });
+  tablet.once('dialog', (d) => d.accept());
+  await importFlag.click();
+  await tablet.getByText('Import journeys is off').waitFor();
+  await tab(tablet, 'Journeys');
+  await tablet.getByRole('button', { name: 'Add journey' }).waitFor();
+  assert.equal(await tablet.getByRole('button', { name: 'Import' }).count(), 0, 'no Import button while it is switched off');
+  await tab(tablet, 'Settings');
+  await tablet.getByRole('button', { name: /^Feature flags/ }).click();
+  await importFlag.click();
+  await tablet.getByText('Import journeys is on').waitFor();
+  await tab(tablet, 'Journeys');
+  await tablet.getByRole('button', { name: 'Import' }).waitFor();
+  step('a feature switched off and on again');
+
+  // ── Invite by email ──
+  await tab(tablet, 'Settings');
+  await tablet.getByRole('button', { name: 'Users Add people' }).click();
+  await tablet.getByRole('button', { name: 'Invite by email' }).click();
+  const inviteSheet = tablet.locator('dialog[open]');
+  await inviteSheet.getByLabel('Their email address').fill('newcomer@example.com');
+  await inviteSheet.getByLabel('Name').fill('Newcomer');
+  const inviteEmail = mail.next();
+  await inviteSheet.getByRole('button', { name: 'Send invite' }).click();
+  await tablet.getByText('Invite sent to newcomer@example.com').waitFor();
+  await tablet.locator('.rate-row').filter({ hasText: 'Newcomer' }).getByText('Invited').waitFor();
+  const inviteUrl = /(http\S+#invite\?token=[\w-]+)/.exec((await inviteEmail).text)[1];
+  const newcomer = await newDevice();
+  await newcomer.goto(inviteUrl);
+  await newcomer.getByRole('heading', { name: 'Welcome to Mileage Tracker' }).waitFor();
+  await newcomer.getByLabel('New password', { exact: true }).fill('newcomer-pass-1');
+  await newcomer.getByLabel('New password again').fill('newcomer-pass-1');
+  await newcomer.getByRole('button', { name: 'Save password' }).click();
+  await newcomer.getByText('Your account is ready. Sign in as newcomer@example.com').waitFor();
+  await newcomer.getByRole('button', { name: 'Sign in' }).click();
+  await newcomer.getByLabel('Email or username').fill('newcomer@example.com');
+  await newcomer.getByLabel('Password').fill('newcomer-pass-1');
+  await newcomer.getByRole('button', { name: 'Sign in' }).click();
+  await newcomer.getByRole('navigation', { name: 'Main' }).waitFor();
+  step('someone invited by email chooses a password and signs in');
+
+  // ── Alerts: a crash on a device rings the bell ──
+  // On a page of its own, so the deliberate crash isn't counted as a problem with the app.
+  const crashPage = await newcomer.context().newPage();
+  await crashPage.goto(BASE);
+  await crashPage.getByRole('navigation', { name: 'Main' }).waitFor();
+  await crashPage.evaluate(() => { setTimeout(() => { throw new Error('Bell test crash'); }, 0); });
+  await tablet.locator('.back').click();
+  for (let i = 0; i < 30 && !(await tablet.locator('.bell .count-badge').count()); i++) {
+    await tab(tablet, 'Journeys');
+    await tab(tablet, 'Settings');
+  }
+  await tablet.locator('.bell .count-badge').waitFor();
+  await tablet.locator('.bell').click();
+  await tablet.locator('.attention li').filter({ hasText: 'New error in the app on a device' }).filter({ hasText: 'Bell test crash' }).waitFor();
+  await tablet.locator('.back').click();
+  await tablet.getByRole('heading', { name: 'Settings' }).waitFor();
+  assert.equal(await tablet.locator('.bell .count-badge').count(), 0, 'opening the alerts marks them read');
+  await crashPage.close();
+  step('an error rings the bell, and opening it clears the count');
+
+  // ── Updates (with the stand-in updater folder) ──
+  await tablet.getByRole('button', { name: /^Status/ }).click();
+  const updates = tablet.locator('section').filter({ has: tablet.getByRole('heading', { name: 'Updates' }) });
+  await updates.getByText('9.9.9').first().waitFor();
+  tablet.once('dialog', (d) => d.accept());
+  await updates.getByRole('button', { name: 'Update to 9.9.9' }).click();
+  await updates.getByText('Waiting for the updater to pick this up').waitFor();
+  assert.match(fs.readFileSync(`${process.env.UPDATE_DIR}/request`, 'utf8'), /action=install\nby=admin@example\.com/);
+  step('Update now hands the update to the updater');
+
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');
 } catch (e) {

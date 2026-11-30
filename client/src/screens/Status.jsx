@@ -61,6 +61,7 @@ export function StatusScreen({ back }) {
             </div>
             <Attention items={data.needsAttention} />
           </section>
+          <Updates u={data.updates} version={data.version} onChange={reload} />
           <section className="panel">
             <h2 className="panel-title">This installation</h2>
             <dl className="facts">
@@ -87,6 +88,61 @@ export function StatusScreen({ back }) {
         </>
       )}
     </div>
+  );
+}
+
+// ───────────────────────── Updates ─────────────────────────
+
+const MODE = { off: "Off: it doesn't check", notify: 'Tells you about new versions', auto: 'Installs new versions itself' };
+
+function Updates({ u, version, onChange }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!u?.present) {
+    return (
+      <section className="panel">
+        <h2 className="panel-title">Updates</h2>
+        <p className="muted small">This server has no updater, so update it the way it was installed: Dokploy redeploys from GitHub; a Proxmox container made by the script can have the updater added with <code>mileage-lxc-from-dokploy.sh --add-updater</code>.</p>
+      </section>
+    );
+  }
+  async function ask(action) {
+    if (action === 'install' && !confirm(`Update to version ${u.latest.version}? A backup of the database is taken first. The app restarts, which takes a minute or two, and goes back to ${version} by itself if the new version doesn't start.`)) return;
+    setBusy(true);
+    try {
+      await api('POST', `/admin/updates/${action}`);
+      toast(action === 'install' ? 'Updating. It starts within two minutes; this page shows how it goes.' : 'Checking. The result shows here within two minutes.');
+      onChange();
+    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  const working = u.state === 'checking' || u.state === 'installing' || !!u.waiting;
+  return (
+    <section className="panel">
+      <div className="panel-title-row">
+        <h2 className="panel-title">Updates</h2>
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy || working} onClick={() => ask('check')}>Check now</button>
+      </div>
+      {u.updaterQuiet && <p className="notice notice-warn">The updater on the container hasn't answered for a while. On the container: <code>systemctl status mileage-update.timer</code></p>}
+      {working && <p className="notice" role="status">{u.state === 'installing' ? 'Installing the update…' : u.state === 'checking' ? 'Checking GitHub…' : 'Waiting for the updater to pick this up (within two minutes)…'}</p>}
+      <dl className="facts">
+        <div><dt>Running</dt><dd>{version}</dd></div>
+        <div>
+          <dt>On GitHub</dt>
+          <dd>
+            {u.latest?.error ? <span className="warn-text">{u.latest.error}</span> : u.latest?.version || 'Not checked yet'}
+            {u.latest?.checkedAt && <span className="muted small"> · checked {when(u.latest.checkedAt)}</span>}
+          </dd>
+        </div>
+        <div><dt>Mode</dt><dd>{MODE[u.mode] || u.mode}{u.mode === 'auto' ? `, at ${u.time}` : ''} · <a href="#site-settings">change</a></dd></div>
+        {u.lastUpdate?.at && (
+          <div><dt>Last update</dt><dd className={u.lastUpdate.ok ? '' : 'warn-text'}>{u.lastUpdate.message} <span className="muted small">({when(u.lastUpdate.at)}{u.lastUpdate.by ? `, ${u.lastUpdate.by}` : ''})</span></dd></div>
+        )}
+      </dl>
+      {u.available && !working && (
+        <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={() => ask('install')}>Update to {u.latest.version}</button></div>
+      )}
+      {u.log && <details><summary>Update log</summary><pre className="stack">{u.log}</pre></details>}
+    </section>
   );
 }
 

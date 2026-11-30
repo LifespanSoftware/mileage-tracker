@@ -45,6 +45,27 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Maintenance mode: only admins can sign in and use the server, everyone else
   sees the message you write. The app keeps working on their devices and
   syncs once it's off.
+- Updates for a Proxmox container made by the script: the updater
+  (`scripts/proxmox/mileage-update.sh`) runs on the container, checks GitHub,
+  and the Status page shows the running and newest versions with Check now
+  and Update now. On Site settings choose to be told about new versions or to
+  have them installed at a set time. Each update backs up the database first
+  and goes back by itself if the new version doesn't start. The Proxmox script
+  installs it, and `--add-updater <container>` adds it to an existing one.
+  The Claude connector can ask for an update (`request_update`).
+- Admin alerts: a bell on Settings, and email to the addresses under "Send
+  alerts to", for new or returning errors, a nearly full disk, an overdue
+  backup, unreadable saved keys and new versions. An hourly health check job
+  looks for the disk, backup and key problems. Connector tool `alerts`.
+- An SMB share (Windows, a NAS, Samba) as a place for backups, set on Site
+  settings with Test SMB. "Back up to" takes any mix of the server folder,
+  S3 and SMB. The Docker image now includes `smbclient`.
+- Invite by email (Settings, Users): the person gets a link to choose their
+  own password, valid for 7 days, and can be sent a new one.
+- Feature flags (Settings, Feature flags): switch off reading receipts,
+  importing journeys, the report archive, "Forgot your password?" and invites
+  for everyone, and back on. The connector can ask for a change
+  (`request_feature_flag`).
 - Signed-in devices (Settings, Signed-in devices): where you're signed in,
   with Sign out for one device or all the others. Sign out now ends the
   session on the server too.
@@ -85,6 +106,14 @@ and this project follows [Semantic Versioning](https://semver.org/).
   off again.
 - Sign in on a second device, then under Settings, Signed-in devices, press
   Sign out all other devices: the other device has to sign in again.
+- Invite someone by email from Settings, Users: the email arrives, and its
+  link lets them choose a password and sign in.
+- On Feature flags, switch off Import journeys: the Import button goes from
+  Journeys. Switch it back on.
+- Set "Send alerts to" on Site settings, then check the bell on Settings
+  after the next error: it shows a count and the email arrives.
+- On Status, Updates shows the running version and the newest on GitHub;
+  Check now updates "checked" within two minutes.
 
 ## [1.2.2] - 2026-11-29
 

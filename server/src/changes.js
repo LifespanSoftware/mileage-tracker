@@ -15,6 +15,38 @@ async function findUser(username) {
 }
 
 export const KINDS = {
+  install_update: {
+    async prepare() {
+      const { updateStatus } = await import('./updates.js');
+      const u = await updateStatus();
+      if (!u.present) throw bad("This server doesn't have the updater");
+      if (!u.available) throw bad(`There is no newer version to install (running ${u.current?.version || 'unknown'})`);
+      return { params: { version: u.latest.version }, summary: `Update the app from ${u.current?.version || 'its current version'} to ${u.latest.version}. A database backup is taken first; it goes back by itself if the new version doesn't start` };
+    },
+    async apply(params, admin, ip) {
+      const { requestUpdate } = await import('./updates.js');
+      await requestUpdate('install', `${admin.username} (asked for by Claude)`);
+      await audit(admin, 'update.install', { target: params.version, ip });
+      return `Update to ${params.version} started; the updater picks it up within two minutes. See the Status page`;
+    },
+  },
+
+  set_feature_flag: {
+    async prepare({ feature: name, on }) {
+      const { FEATURES, feature } = await import('./settings.js');
+      const f = FEATURES[name];
+      if (!f) throw bad(`feature must be one of ${Object.keys(FEATURES).join(', ')}`);
+      if (typeof on !== 'boolean') throw bad('on must be true or false');
+      if (feature(name) === on) throw bad(`${f.name} is already ${on ? 'on' : 'off'}`);
+      return { params: { feature: name, on }, summary: `Switch ${on ? 'on' : 'off'} the feature "${f.name}"` };
+    },
+    async apply({ feature: name, on }, admin, ip) {
+      const { setFeature } = await import('./admin.js');
+      const f = await setFeature(name, on, admin, ip);
+      return `${f.title} is now ${f.on ? 'on' : 'off'}`;
+    },
+  },
+
   run_backup: {
     async prepare() {
       return { params: {}, summary: `Run a backup now (to ${defaultTargets().join(' and ')})` };

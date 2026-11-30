@@ -129,6 +129,125 @@ const afterPw = r.j.token;
 ok((await call('POST', '/api/auth/logout', null, afterPw)).s === 200 && (await call('GET', '/api/auth/me', null, afterPw)).s === 401, 'Sign out ends the session on the server');
 ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'auth.sign_out_others'), 'signing out other devices is in the activity log');
 
+// fred signed out everywhere above; sign in again for the rest.
+const fredNow = await login('fred', 'fredpass2');
+// ── Feature flags ──
+ok((await call('GET', '/api/admin/features', null, fredNow)).s === 403, 'feature flags are for admins only');
+r = await call('GET', '/api/admin/features', null, admin);
+ok(r.j.features.length === 5 && r.j.features.every((f) => f.on && f.title && f.describe), 'every feature starts on');
+ok((await call('GET', '/api/auth/me', null, admin)).j.features.reportArchive === true, 'the app is told which features are on');
+r = await call('PUT', '/api/admin/features/reportArchive', { on: false }, admin);
+ok(r.s === 200 && r.j.feature.on === false, 'switch the report archive off');
+ok((await call('GET', '/api/report-archives', null, admin)).s === 404 && (await call('GET', '/api/auth/me', null, admin)).j.features.reportArchive === false, 'its endpoints answer 404 and the app hides it');
+await call('PUT', '/api/admin/features/reportArchive', { on: true }, admin);
+ok((await call('GET', '/api/report-archives', null, admin)).s === 200, 'and on again');
+ok((await call('PUT', '/api/admin/features/nope', { on: false }, admin)).s === 404 && (await call('PUT', '/api/admin/features/invites', { on: 'no' }, admin)).s === 400, 'unknown feature or value');
+ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'feature.off' && e.target === 'Report archive'), 'switching is in the activity log');
+
+// ── Invite by email ──
+await call('PUT', '/api/admin/settings', { values: { SMTP_HOST: '127.0.0.1', SMTP_PORT: process.env.SINK_PORT, APP_URL: 'https://mileage.example.com' } }, admin);
+ok((await call('POST', '/api/users/invite', { username: 'gina@example.com' }, fredNow)).s === 403, 'only admins invite');
+ok((await call('POST', '/api/users/invite', { username: 'not-an-email' }, admin)).s === 400, 'an invite needs an email address');
+let inviteMail = mail.next();
+r = await call('POST', '/api/users/invite', { username: 'Gina@Example.com', displayName: 'Gina' }, admin);
+let msg2 = await inviteMail;
+ok(r.s === 201 && r.j.user.invitePending && r.j.user.username === 'gina@example.com', 'invited: the account exists, waiting');
+const inviteLink = /https:\/\/mileage\.example\.com\/#invite\?token=([\w-]+)/.exec(msg2.text);
+ok(msg2.to.includes('gina@example.com') && inviteLink && /7 days/.test(msg2.text), 'the email has a link that lasts 7 days');
+ok((await call('POST', '/api/auth/login', { username: 'gina@example.com', password: 'anything-at-all' })).s === 401, "nobody can sign in before it's accepted");
+ok((await call('POST', '/api/users/invite', { username: 'gina@example.com' }, admin)).s === 409, 'no second account for the same address');
+inviteMail = mail.next();
+const gina = (await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'gina@example.com');
+ok((await call('POST', `/api/users/${gina.id}/invite`, null, admin)).s === 200, 'send it again');
+const second = /#invite\?token=([\w-]+)/.exec((await inviteMail).text)[1];
+ok((await call('POST', '/api/auth/reset', { token: inviteLink[1], newPassword: 'gina-pass-1', invite: true })).j.error?.includes('invite link has expired'), 'the first link stopped working');
+r = await call('POST', '/api/auth/reset', { token: second, newPassword: 'gina-pass-1', invite: true });
+ok(r.s === 200 && r.j.invite === true && r.j.username === 'gina@example.com', 'accepting sets the password');
+ok(!!(await login('gina@example.com', 'gina-pass-1')), 'and she can sign in');
+ok((await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'gina@example.com').invitePending === false, 'no longer waiting');
+ok((await call('POST', `/api/users/${gina.id}/invite`, null, admin)).s === 400, 'an accepted invite is not sent again');
+const acts2 = (await call('GET', '/api/audit', null, admin)).j.entries.map((e) => e.action);
+ok(acts2.includes('user.invite') && acts2.includes('user.invite_resent') && acts2.includes('auth.invite_accepted'), 'invites are in the activity log');
+await call('PUT', '/api/admin/features/invites', { on: false }, admin);
+ok((await call('POST', '/api/users/invite', { username: 'hal@example.com' }, admin)).s === 404, 'no invites while the feature is off');
+await call('PUT', '/api/admin/features/invites', { on: true }, admin);
+
+// ── Alerts ──
+ok((await call('GET', '/api/admin/alerts', null, fredNow)).s === 403, 'alerts are for admins only');
+await call('POST', '/api/admin/alerts/read', null, admin);
+await call('PUT', '/api/admin/settings', { values: { ALERT_EMAIL: 'boss@example.com, ops@example.com' } }, admin);
+ok((await call('PUT', '/api/admin/settings', { values: { ALERT_EMAIL: 'nope' } }, admin)).s === 400, 'alert addresses are checked');
+const alertMail = mail.next();
+await call('POST', '/api/errors', { message: 'Alert me please', stack: 'Error: x\n    at y (main.js:9:9)' }, fredNow);
+const am = await alertMail;
+ok(/New error in the app on a device/.test(am.text) && /^To: boss@example\.com, ops@example\.com/m.test(am.text) && /Alert me please/.test(am.text), 'a new error is emailed to the alert addresses');
+r = await call('GET', '/api/admin/alerts', null, admin);
+ok(r.j.unread === 1 && r.j.alerts[0].page === 'errors' && r.j.alerts[0].emailed, 'and is on the bell');
+ok((await call('GET', '/api/admin/attention', null, admin)).j.unreadAlerts === 1, 'Settings gets the count');
+await call('POST', '/api/errors', { message: 'Alert me please', stack: 'Error: x\n    at y (main.js:9:9)' }, fredNow);
+ok((await call('GET', '/api/admin/alerts', null, admin)).j.unread === 1, 'a repeat of the same error is not a new alert');
+await call('POST', '/api/admin/alerts/read', null, admin);
+ok((await call('GET', '/api/admin/alerts', null, admin)).j.unread === 0, 'opening the bell marks them read');
+r = await call('POST', '/api/admin/jobs/health-check/run', null, admin);
+ok(r.j.run.status === 'ok', `the hourly health check runs: ${r.j.run.result}`);
+
+// ── Updates (the folder shared with the updater on the container) ──
+const UD = process.env.UPDATE_DIR;
+const fsx = await import('node:fs');
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.s === 200 && r.j.present && r.j.available && r.j.latest.version === '9.9.9' && !r.j.updaterQuiet, 'the update status comes from the updater');
+ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'Version 9.9.9 is available'), 'a new version is on the Status page');
+ok(/UPDATE_MODE=notify/.test(fsx.readFileSync(`${UD}/config.env`, 'utf8')), 'the update settings are written for the updater');
+await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'auto', UPDATE_TIME: '04:15' } }, admin);
+ok(/UPDATE_MODE=auto\nUPDATE_TIME=04:15\nUPDATE_BRANCH=main/.test(fsx.readFileSync(`${UD}/config.env`, 'utf8')), 'and rewritten when they change');
+ok((await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'sometimes' } }, admin)).s === 400, 'update mode is checked');
+ok((await call('POST', '/api/admin/updates/install', null, fredNow)).s === 403, 'only admins update');
+r = await call('POST', '/api/admin/updates/check', null, admin);
+ok(r.s === 200 && /action=check\nby=admin/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Check now leaves a request for the updater');
+ok((await call('GET', '/api/admin/updates', null, admin)).j.waiting, 'which shows as waiting');
+fsx.unlinkSync(`${UD}/request`);
+r = await call('POST', '/api/admin/updates/install', null, admin);
+ok(r.s === 200 && /action=install/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Update now');
+ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'update.install' && e.target === '9.9.9'), 'and is in the activity log');
+fsx.unlinkSync(`${UD}/request`);
+const st = JSON.parse(fsx.readFileSync(`${UD}/status.json`, 'utf8'));
+fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date(Date.now() - 3600e3).toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));
+const titles2 = (await call('GET', '/api/admin/attention', null, admin)).j.items.map((i) => i.title);
+ok(titles2.includes("The updater isn't answering"), 'an updater that has gone quiet needs attention');
+fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));
+ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'The last update failed'), 'and so does a failed update');
+await call('POST', '/api/admin/jobs/health-check/run', null, admin);
+const updAlerts = (await call('GET', '/api/admin/alerts', null, admin)).j.alerts.map((a) => a.title);
+ok(updAlerts.includes('Version 9.9.9 is available') && updAlerts.includes('An update failed'), 'the health check raises alerts for both');
+await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: null, UPDATE_TIME: null } }, admin);
+
+// ── SMB share (only where a test share is given: SMB_TEST_SHARE, SMB_TEST_USER, SMB_TEST_PASSWORD) ──
+if (process.env.SMB_TEST_SHARE) {
+  ok((await call('PUT', '/api/admin/settings', { values: { SMB_SHARE: 'server/share' } }, admin)).s === 400, 'the share must look like //server/share');
+  await call('PUT', '/api/admin/settings', { values: { SMB_SHARE: process.env.SMB_TEST_SHARE, SMB_FOLDER: 'mileage/backups', SMB_USER: process.env.SMB_TEST_USER, SMB_PASSWORD: 'wrong-password' } }, admin);
+  r = await call('POST', '/api/admin/settings/test-smb', null, admin);
+  ok(r.s === 400 && /wrong user name or password/.test(r.j.error), 'a wrong SMB password is explained');
+  await call('PUT', '/api/admin/settings', { values: { SMB_PASSWORD: process.env.SMB_TEST_PASSWORD } }, admin);
+  r = await call('POST', '/api/admin/settings/test-smb', null, admin);
+  ok(r.s === 200 && /mileage\/backups/.test(r.j.message), 'Test SMB');
+  await call('PUT', '/api/admin/settings', { values: { BACKUP_TARGET: 'local,smb' } }, admin);
+  r = await call('POST', '/api/backups', {}, admin);
+  const smbRow = r.j.results.find((x) => x.target === 'smb');
+  ok(r.j.results.length === 2 && smbRow?.status === 'ok' && smbRow.location.startsWith(`smb:${process.env.SMB_TEST_SHARE}/mileage/backups/mileage-`), 'a backup goes to the folder and the SMB share');
+  const smbEntry = (await call('GET', '/api/backups', null, admin)).j.backups.find((b) => b.target === 'smb');
+  const dl = await fetch(`${B}/api/backups/${smbEntry.id}/download`, { headers: { authorization: 'Bearer ' + admin } });
+  ok(dl.status === 200 && Buffer.from(await dl.arrayBuffer()).subarray(0, 5).toString() === 'PGDMP', 'and downloads back from the share');
+  await call('PUT', '/api/backups/settings', { keep: 1 }, admin);
+  await call('POST', '/api/backups', {}, admin);
+  const left = (await call('GET', '/api/backups', null, admin)).j.backups.filter((b) => b.target === 'smb' && b.status === 'ok');
+  ok(left.length === 1 && left[0].id !== smbEntry.id, 'older backups on the share are deleted beyond the number to keep');
+  ok((await call('DELETE', `/api/backups/${left[0].id}`, null, admin)).j.fileDeleted === true, 'and one can be deleted by hand');
+  await call('PUT', '/api/backups/settings', { keep: 30 }, admin);
+  await call('PUT', '/api/admin/settings', { values: { BACKUP_TARGET: null, SMB_SHARE: null, SMB_FOLDER: null, SMB_USER: null, SMB_PASSWORD: null } }, admin);
+} else {
+  console.log('SKIP SMB share: set SMB_TEST_SHARE, SMB_TEST_USER and SMB_TEST_PASSWORD to test against a real share');
+}
+
 // ── A restore keeps site settings and who is signed in ──
 await call('PUT', '/api/admin/settings', { values: { SMTP_FROM: 'Before <before@example.com>' } }, admin);
 r = await call('POST', '/api/backups', {}, admin);

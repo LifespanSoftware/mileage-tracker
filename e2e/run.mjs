@@ -3,6 +3,7 @@
 //   cd e2e && npm install && npx playwright install chromium
 //   TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/postgres npm test
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, withServer } from '../server/test/harness.mjs';
@@ -18,7 +19,14 @@ const env = {
   ADMIN_PASSWORD: 'first-admin-pass',
   // Password reset emails go to a mail server the test runs itself.
   APP_URL: 'http://127.0.0.1:3190', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3195',
+  // A stand-in for the folder the updater on a Proxmox container shares with the app.
+  UPDATE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'mileage-updates-')),
 };
+fs.writeFileSync(path.join(env.UPDATE_DIR, 'status.json'), JSON.stringify({
+  state: 'idle', updatedAt: new Date().toISOString(), current: { version: '0.0.0', sha: '' },
+  latest: { version: '9.9.9', sha: 'abc', checkedAt: new Date().toISOString(), error: '' }, available: true,
+  lastUpdate: { at: '', ok: false, message: '' }, mode: 'notify', time: '03:30', branch: 'main', token: true,
+}));
 const code = await withServer({ db: 'mileage_test_e2e', port: 3190, env, clientDir }, (base) =>
   run(process.execPath, [path.join(here, 'app.test.mjs')], { BASE: base, ...env }));
 process.exit(code);

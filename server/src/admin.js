@@ -10,13 +10,15 @@ import { HttpError } from './http.js';
 import { authenticate, authenticateAdmin } from './auth.js';
 import { api } from './api.js';
 import { audit } from './audit.js';
-import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3 } from './backup.js';
+import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3, smbConfigured, testSmb } from './backup.js';
 import { mailConfigured, smtpConfigured, sendMail, appUrl } from './mail.js';
 import {
-  FIELDS, describeSettings, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
+  FEATURES, feature, FIELDS, describeSettings, setting, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
 } from './settings.js';
 import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
+import { alertOut, unreadAlerts } from './alerts.js';
+import { updateStatus, requestUpdate } from './updates.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const STARTED_AT = new Date();
@@ -102,6 +104,13 @@ export async function needsAttention() {
   }
   if (c.suggestions) add('info', `${plural(c.suggestions, 'suggestion')} from Claude`, 'Read them, then add them to the roadmap or dismiss them.', 'connector');
 
+  const u = await updateStatus();
+  if (u.present) {
+    if (u.updaterQuiet) add('warn', "The updater isn't answering", 'Check the mileage-update timer on the container: systemctl status mileage-update.timer', 'status');
+    else if (u.lastUpdate?.at && !u.lastUpdate.ok && Date.now() - Date.parse(u.lastUpdate.at) < 7 * 86400000) add('warn', 'The last update failed', u.lastUpdate.message, 'status');
+    if (u.available) add('info', `Version ${u.latest.version} is available`, 'Update from the Status page.', 'status');
+  }
+
   const order = { error: 0, warn: 1, info: 2 };
   return items.sort((x, y) => order[x.level] - order[y.level]);
 }
@@ -114,13 +123,14 @@ export async function statusReport() {
   const disk = await diskSpace();
   return {
     needsAttention: await needsAttention(),
+    updates: await updateStatus(),
     version: VERSION, startedAt: STARTED_AT, uptimeSeconds: Math.round(process.uptime()),
     server: { node: process.version, platform: `${os.type()} ${os.release()}`, memoryBytes: process.memoryUsage().rss, timeZone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone },
     database: { version: db.version, sizeBytes: Number(db.size) },
     disk,
     counts: { users: db.users, canSignIn: db.active_users, journeys: db.journeys, fuelPurchases: db.fuel, receiptPhotos: db.receipts },
     backups: { schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep() },
-    configured: { passwordResetEmail: mailConfigured(), s3: s3Configured() },
+    configured: { passwordResetEmail: mailConfigured(), s3: s3Configured(), smb: smbConfigured() },
     maintenance: maintenanceOn(),
   };
 }
@@ -133,7 +143,7 @@ api.get('/api/admin/status', async (req) => {
 /** Just the attention list, for the badge on Settings. */
 api.get('/api/admin/attention', async (req) => {
   await authenticateAdmin(req);
-  return { items: await needsAttention() };
+  return { items: await needsAttention(), unreadAlerts: await unreadAlerts() };
 });
 
 // ───────────────────────── Site settings ─────────────────────────
@@ -146,6 +156,8 @@ api.get('/api/admin/settings', async (req) => {
     maintenance: { on: maintenanceOn(), message: maintenanceMessage() },
     email: { configured: smtpConfigured(), passwordReset: mailConfigured(), appUrl: appUrl() },
     s3: { configured: s3Configured() },
+    smb: { configured: smbConfigured() },
+    updater: (await updateStatus()).present,
   };
 });
 
@@ -193,6 +205,74 @@ api.post('/api/admin/settings/test-s3', async (req) => {
     throw new HttpError(400, `S3 didn't work: ${e.message}`);
   } finally {
     await audit(me, 'settings.test_s3', { ip: req.ip });
+  }
+});
+
+// ───────────────────────── Updates ─────────────────────────
+
+api.get('/api/admin/updates', async (req) => {
+  await authenticateAdmin(req);
+  return updateStatus();
+});
+
+for (const action of ['check', 'install']) {
+  api.post(`/api/admin/updates/${action}`, async (req) => {
+    const me = await authenticateAdmin(req);
+    const out = await requestUpdate(action, me.username);
+    const s = await updateStatus();
+    await audit(me, `update.${action}`, { target: action === 'install' ? s.latest?.version || '' : '', ip: req.ip });
+    return out;
+  });
+}
+
+// ───────────────────────── Alerts (the bell) ─────────────────────────
+
+api.get('/api/admin/alerts', async (req) => {
+  await authenticateAdmin(req);
+  const { rows } = await query('SELECT * FROM alerts ORDER BY id DESC LIMIT 100');
+  return { alerts: rows.map(alertOut), unread: await unreadAlerts(), emailTo: (setting('ALERT_EMAIL') || '').trim() || null };
+});
+
+/** Opening the alerts screen marks them read; the next one of each kind can then be raised again. */
+api.post('/api/admin/alerts/read', async (req) => {
+  await authenticateAdmin(req);
+  await query('UPDATE alerts SET read_at=now() WHERE read_at IS NULL');
+  return { unread: 0 };
+});
+
+// ───────────────────────── Feature flags ─────────────────────────
+
+export const featureList = () => Object.entries(FEATURES).map(([name, f]) => ({ name, title: f.name, describe: f.describe, on: feature(name) }));
+
+/** Switch a feature on or off. Used by the app and by an approved request from Claude. */
+export async function setFeature(name, on, admin, ip) {
+  const f = FEATURES[name];
+  if (!f) throw new HttpError(404, `There is no feature called "${name}"`);
+  if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+  await saveSettings({ [f.key]: on ? null : 'false' }, admin.username);
+  await audit(admin, on ? 'feature.on' : 'feature.off', { target: f.name, ip });
+  return featureList().find((x) => x.name === name);
+}
+
+api.get('/api/admin/features', async (req) => {
+  await authenticateAdmin(req);
+  return { features: featureList() };
+});
+
+api.put('/api/admin/features/:name', async (req) => {
+  const me = await authenticateAdmin(req);
+  return { feature: await setFeature(req.params.name, req.body?.on, me, req.ip) };
+});
+
+api.post('/api/admin/settings/test-smb', async (req) => {
+  const me = await authenticateAdmin(req);
+  try {
+    return { ok: true, message: await testSmb() };
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, `The SMB share didn't work: ${e.message}`);
+  } finally {
+    await audit(me, 'settings.test_smb', { ip: req.ip });
   }
 });
 

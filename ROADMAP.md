@@ -23,21 +23,10 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-- **SMB share as a backup destination (core).** Backups go to a local
-  folder and S3. Add an SMB share, with a Test button for each destination.
-  Copy from the Knowledge Bank or Marquee (`src/backup.js`).
 - **Knowledge Bank hub (core).** Send feedback and lasting facts to the
   Knowledge Bank (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`), and send any
   AI calls through the hub if AI is added. Copy from Marquee
   (`src/knowledgebank.js`) or LoopyKin (`server/utils/knowledge-bank.ts`).
-- **Admin alerts (standard).** A bell in Administration, plus email or
-  push, for new errors, failed backups and a full disk. The push part
-  overlaps "Push notifications" under Nice to have. Copy from the Knowledge
-  Bank (`src/notify.ts`).
-- **Invite by email (optional).** Send an invite link instead of setting a
-  password for a new user. Copy from Scanfly.
-- **Feature flags (optional).** Switch features on or off without a
-  release. Copy from DueBright.
 
 ## Accounts & security
 
@@ -80,9 +69,9 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 ## Nice to have
 
-- **Push notifications** for backup failures or a nearing claim-period
-  deadline, now that the app is already a PWA. Backup-failure alerts are
-  part of "Admin alerts" under Admin standard.
+- **Push notifications** for a nearing claim-period deadline, or the admin
+  alerts (which today are a bell in Settings and email), now that the app is
+  already a PWA.
 - **Shared/team rate presets**, so an admin can publish a rate that new
   users inherit by default instead of each person entering their own.
 - **Journey import from a calendar.** Journeys can be imported from a CSV

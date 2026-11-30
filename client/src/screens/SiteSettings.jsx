@@ -14,7 +14,20 @@ const FIELD = {
   SMTP_USER: { label: 'User name' },
   SMTP_PASS: { label: 'Password' },
   SMTP_FROM: { label: 'From', hint: 'e.g. Mileage Tracker <mileage@example.com>' },
-  BACKUP_TARGET: { label: 'Back up to', choices: [['', 'Default'], ['local', 'Server folder'], ['s3', 'S3 bucket'], ['both', 'Server folder and S3 bucket']] },
+  ALERT_EMAIL: { label: 'Send alerts to', hint: 'Email addresses for alerts (new errors, a failed or overdue backup, a full disk, updates), separated by commas. Leave empty for the bell only' },
+  BACKUP_TARGET: {
+    label: 'Back up to',
+    choices: [['', 'Default'], ['local', 'Server folder'], ['s3', 'S3 bucket'], ['smb', 'SMB share'], ['both', 'Server folder and S3 bucket'],
+      ['local,smb', 'Server folder and SMB share'], ['s3,smb', 'S3 bucket and SMB share'], ['local,s3,smb', 'All three']],
+  },
+  UPDATE_MODE: { label: 'Updates', choices: [['', 'Tell me about new versions (default)'], ['notify', 'Tell me about new versions'], ['auto', 'Install new versions by themselves at the set time'], ['off', "Don't check"]] },
+  UPDATE_TIME: { label: 'Install at', hint: 'With automatic updates: a quiet time, like 03:30, in the server\'s time zone' },
+  UPDATE_BRANCH: { label: 'Branch', hint: 'Default main' },
+  SMB_SHARE: { label: 'Share', hint: 'Like //nas.local/backups or //192.168.1.20/backups' },
+  SMB_FOLDER: { label: 'Folder on the share', hint: 'Default mileage-tracker. Made if it is not there' },
+  SMB_USER: { label: 'User name', hint: 'Leave empty to connect as a guest' },
+  SMB_PASSWORD: { label: 'Password' },
+  SMB_DOMAIN: { label: 'Domain or workgroup', hint: 'Usually empty' },
   BACKUP_TIME: { label: 'Daily backup time', hint: 'Like 02:00, in the server\'s time zone, or off' },
   S3_BUCKET: { label: 'Bucket' },
   S3_REGION: { label: 'Region', hint: 'e.g. eu-west-2' },
@@ -121,6 +134,16 @@ function TestS3({ configured }) {
   return <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test S3'}</button>;
 }
 
+function TestSmb({ configured }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function test() {
+    setBusy(true);
+    try { toast((await api('POST', '/admin/settings/test-smb')).message); } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  return <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test SMB'}</button>;
+}
+
 function Maintenance({ data, onSaved }) {
   const toast = useToast();
   const [on, setOn] = useState(data.maintenance.on);
@@ -173,7 +196,7 @@ export function SiteSettingsScreen({ me, back }) {
       {data && (
         <div key={`${round}-${JSON.stringify(data.fields)}`}>
           <SettingsForm title="Site address" names={['APP_URL']} data={data} onSaved={saved} />
-          <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM']} data={data} onSaved={saved}
+          <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'ALERT_EMAIL']} data={data} onSaved={saved}
             intro={`For "Forgot your password?" emails. ${data.email.passwordReset ? 'Working: the sign-in screen offers it.' : data.email.configured ? 'Set the site address too, so emails can link back.' : 'Off until a mail server is set.'}`}>
             <TestEmail me={me} configured={data.email.configured} />
           </SettingsForm>
@@ -182,6 +205,14 @@ export function SiteSettingsScreen({ me, back }) {
             intro="Where backups go and when. The S3 settings are for any S3-compatible storage: Amazon S3, Backblaze B2, Cloudflare R2, MinIO and others. Save, then test.">
             <TestS3 configured={data.s3.configured} />
           </SettingsForm>
+          <SettingsForm title="SMB share" names={['SMB_SHARE', 'SMB_FOLDER', 'SMB_USER', 'SMB_PASSWORD', 'SMB_DOMAIN']} data={data} onSaved={saved}
+            intro="A Windows shared folder, a NAS or a Samba server as a place for backups. Choose it under Back up to, above. Save, then test.">
+            <TestSmb configured={data.smb?.configured} />
+          </SettingsForm>
+          {data.updater && (
+            <SettingsForm title="Updates" names={['UPDATE_MODE', 'UPDATE_TIME', 'UPDATE_BRANCH']} data={data} onSaved={saved}
+              intro="The updater on this server's container checks GitHub every six hours. New versions show on the Status page and the bell. Automatic updates install within an hour of the set time, after a database backup, and go back by themselves if the new version doesn't start." />
+          )}
           <Maintenance data={data} onSaved={saved} />
         </div>
       )}

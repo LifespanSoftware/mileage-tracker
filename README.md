@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.2-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.3-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -102,11 +102,20 @@ If you already run nginx or Traefik, proxy to the `app` container on port 3000 i
 | Tab | What it's for |
 | --- | --- |
 | Log | Odometer of miles this claim period, the amount so far, fuel paid, and a form to add a journey or fuel. The start reading fills in from your last end reading. With two or more vehicles, a Vehicle picker appears on the form. |
-| Journeys | Every journey by month. Tap one to edit or delete it. Import adds journeys from a CSV file with a heading row: it needs Date and Miles (or Start odometer and End odometer) columns, uses Journey and Vehicle columns if present, reads dates day-first, and skips journeys you already have. |
-| Fuel | Fill-ups with receipt photos, and fuel paid compared with the claim for this period. |
+| Journeys | Every journey by month. Tap one to edit or delete it. Search finds journeys with every word you type in their description, vehicle, date ("november", "05/11/2026"), miles or odometer readings, across all months. Import adds journeys from a CSV file with a heading row: it needs Date and Miles (or Start odometer and End odometer) columns, uses Journey and Vehicle columns if present, reads dates day-first, and skips journeys you already have. |
+| Fuel | Fill-ups with receipt photos, and fuel paid compared with the claim for this period. Search works as on Journeys, by retailer, vehicle, date, amount or litres. |
 | Rates | Your pence-per-mile rates with start and end dates. Warns about overlaps. |
 | Report | Choose dates (and one vehicle, if you have several), see the workings, download or share the PDF, or download the journeys and fuel as CSV. Set which day your claim periods start. |
 | Settings | Sync status, your name and vehicles (shown on the PDF), password, and for admins: Users and Backups. The app version is shown at the bottom of this screen. |
+
+**Keyboard shortcuts** (on a computer; ⌘ instead of Ctrl on a Mac):
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+S | Save what you're working on, as its Save button would: the open form, the form the cursor is in, or the only form on the page. Never the browser's "Save page as". |
+| / or Ctrl+K | Go to the search box on Journeys or Fuel |
+| Ctrl+F | The same on Journeys and Fuel (older months aren't on the page until you search). Press it again for the browser's own find. |
+| Esc | Clear the search, or close a form |
 
 **How the amount is worked out:** journeys are grouped by the rate that applies on their date (or their own custom rate). Each group is *total miles × pence per mile*, rounded to the penny once. The claim is the sum of the groups. Journeys on dates with no rate are listed but not claimed, and flagged in red.
 
@@ -152,9 +161,11 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 **Connecting.** In the app go to Settings → Claude connector and copy the address shown (your site's address followed by `/mcp`). In Claude, add a custom connector with that address. Claude opens a Mileage Tracker sign-in page; sign in as an administrator (with your two-step code if you use one) and it's connected. There is no token to create or paste. The site must be on HTTPS, and `APP_URL` should be set to its public address (or `TRUST_PROXY=true` behind a proxy) so the addresses the connector gives out are right.
 
-**What Claude can see.** The app's status, the error log, the activity log, backups and the list of users. It never sees anyone's journeys, fuel or receipts.
+**What Claude can see.** The app's status (with the same "Needs attention" list as the Status page), the error log, the activity log, backups, scheduled jobs, the release checklist and the list of users. It never sees anyone's journeys, fuel or receipts.
 
-**Errors.** The app now keeps an error log for this: failures on the server, in background jobs (scheduled backups, email) and crashes in the app on people's phones. Repeats are counted on one entry and entries are kept for 90 days.
+**Errors.** The app keeps an error log: failures on the server, in background jobs (scheduled backups, email) and crashes in the app on people's phones. Repeats are counted on one entry and entries are kept for 90 days. Admins read and resolve them on Settings → Error log too.
+
+**Release checklist.** Claude can read the "Try it" lines for each release and record its own Pass or Fail with a note (`save_check`, which needs "Let Claude suggest and request changes"). That is shown next to your own mark on Settings → Release checklist and never replaces it.
 
 **Changes need your approval.** With "Let Claude suggest and request changes" switched on, Claude can ask for a backup to be run, the number of backups to keep to be changed, an account to be blocked from or allowed to sign in, or an error to be marked resolved. A request does nothing by itself: it waits under "Waiting for you" on that screen with what will happen and why, until an administrator approves or rejects it. Everything is recorded in the activity log.
 
@@ -164,12 +175,25 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 ## Admin tasks
 
+Settings → Administration has, besides Users, Backups, the Activity log and the Claude connector:
+
+- **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and the release checklist. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
+- **Error log.** Each error with how often it happened, first and last seen, what was happening (page, person, version, device) and the stack. Resolve it once it's dealt with; it comes back by itself if it happens again.
+- **Scheduled jobs.** The daily backup (at `BACKUP_TIME`) and the daily tidy-ups of unused receipt photos and expired sign-in records, with the next run, the last result, earlier runs and Run now. The tidy-ups also run when the server starts.
+- **Site settings.** The site address, email (with Send test email), where and when backups go and the S3 settings (with Test S3), and maintenance mode. A value saved here replaces the environment variable of the same name straight away, with no restart; Clear puts the environment's value back. Passwords and keys are stored encrypted (AES-256-GCM, with a key from `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again. If that key changes, saved secrets can't be read: the Status page says so and they need entering again. Site settings are kept as they are when a backup is restored.
+- **Maintenance mode** (on Site settings). Only admins can sign in and use the server; everyone else sees your message on the sign-in screen and in the app's sync bar. The app keeps working on their devices and syncs when you turn it off. `/api/health` still answers, with `"maintenance": true`. Admins see a reminder bar while it's on.
+- **Release checklist.** The `### Try it` lines under each version in `CHANGELOG.md`. Try each one after an update and mark it Pass or Fail, with a note. Press the mark again to clear it.
+
+Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
+
+
 - **Locked out?** Create or reset an admin from the server:
   `docker compose exec app npm run create-admin -- admin 'new-password'`
   This also turns off two-step sign-in for that account.
 - **Add a person:** Settings → Users → Add user, then give them their username and password.
 - **Forgotten password:** with `SMTP_HOST` and `APP_URL` set, the sign-in screen shows "Forgot your password?", which emails a link that works once for an hour. It only works for accounts whose username is an email address; for anyone else, set a new password in Settings → Users.
 - **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".
+- **Signed-in devices:** each person sees where they're signed in under Settings → Signed-in devices, and can sign out one device or all the others. Sign out on a device ends its session on the server too.
 - **Who did what:** Settings → Activity log lists account and backup changes with who made them, when and from which address. It is kept for two years and survives a restore.
 - **Someone left:** untick "Can sign in" to keep their records, or delete the user to remove their journeys and rates too.
 
@@ -219,7 +243,11 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/connector.js Claude connector: sign-in page (OAuth), MCP tools, admin endpoints
   src/changes.js   The changes Claude can ask for, applied when an admin approves
   src/mail.js      SMTP for password reset emails
-  src/backup.js    pg_dump / pg_restore, local + S3, daily schedule
+  src/backup.js    pg_dump / pg_restore, local + S3
+  src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
+  src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
+  src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
+  src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode
   src/schema.sql   Tables; applied automatically at start
 client/            React PWA built with esbuild
   src/store.js     IndexedDB offline store
@@ -229,7 +257,8 @@ client/            React PWA built with esbuild
   src/receipts.js  Receipt photos: shrink, store offline, fetch from server
   src/csv.js       CSV export of a report's journeys and fuel
   src/import.js    CSV import of journeys
-  test/            Unit tests for the maths, CSV export and import, and PDF
+  src/search.js    Search on Journeys and Fuel
+  test/            Unit tests for the maths, CSV export and import, search, and PDF
 server/test/       API tests against a real server and database (run.mjs starts them)
 e2e/               Browser test of the whole app (Playwright)
 DOKPLOY.md         Dokploy deployment guide
@@ -266,7 +295,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.2"}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.3"}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

@@ -19,11 +19,16 @@ Either way, push this folder to a Git repository Dokploy can read (GitHub, GitLa
 POSTGRES_PASSWORD=
 # 32+ random characters. Generate: openssl rand -base64 48
 JWT_SECRET=
+# Optional: encrypts the passwords and keys saved on Settings, Site settings. Without it they are encrypted
+# with JWT_SECRET. If whichever is used changes, those saved values have to be entered again.
+# SETTINGS_KEY=
 # First account, created on the very first start only. You'll be asked to change the password at first sign-in.
 ADMIN_USERNAME=admin@example.com
 ADMIN_PASSWORD=
 TZ=Europe/London
 
+# Everything from here down can instead be set by an admin in the app (Settings, Site settings), which
+# wins over these, stores passwords and keys encrypted, and has Send test email and Test S3 buttons.
 # Your site's address. Used by the Claude connector (Settings → Claude connector) and in reset emails.
 # APP_URL=https://mileage.example.com
 # Optional: "Forgot your password?" emails. Needs APP_URL and a mail server.

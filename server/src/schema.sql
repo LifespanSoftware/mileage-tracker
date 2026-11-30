@@ -246,3 +246,53 @@ CREATE TABLE IF NOT EXISTS suggestions (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Background jobs (Settings, Scheduled jobs): one row per run, newest 50 kept for each job.
+CREATE TABLE IF NOT EXISTS job_runs (
+  id          BIGSERIAL PRIMARY KEY,
+  job         TEXT NOT NULL,
+  trigger     TEXT NOT NULL,                     -- 'schedule', 'start', or the admin who pressed Run now
+  started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  status      TEXT NOT NULL DEFAULT 'running',   -- running | ok | failed
+  result      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job, id DESC);
+
+-- The release checklist: each "### Try it" line in CHANGELOG.md, marked Pass or Fail by a person
+-- in the app, and separately by Claude through the connector. Lines are matched by a hash of their text.
+CREATE TABLE IF NOT EXISTS checklist_marks (
+  version   TEXT NOT NULL,
+  line_key  TEXT NOT NULL,
+  checker   TEXT NOT NULL,                       -- 'person' | 'claude'
+  line      TEXT NOT NULL,
+  result    TEXT NOT NULL,                       -- pass | fail
+  note      TEXT NOT NULL DEFAULT '',
+  marked_by TEXT NOT NULL DEFAULT '',
+  marked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (version, line_key, checker)
+);
+
+-- Site settings saved in the app (Settings, Site settings). They win over environment variables of the
+-- same name. Secrets are encrypted (see settings.js).
+CREATE TABLE IF NOT EXISTS site_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  secret     BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Signed-in devices. A sign-in token names its session; signing a device out revokes the row.
+-- Sessions from before a password change (an older token_version) no longer count.
+CREATE TABLE IF NOT EXISTS sessions (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       UUID NOT NULL,
+  token_version INTEGER NOT NULL,
+  device        TEXT NOT NULL DEFAULT '',
+  ip            TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);

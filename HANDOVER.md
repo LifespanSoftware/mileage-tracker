@@ -59,7 +59,7 @@ cd ../e2e && TEST_DATABASE_URL=postgresql://USER:PASS@127.0.0.1:5432/postgres no
 - **Sync.** When adding a new kind of synced row, raise `DATA_VERSION` in `client/src/store.js` so devices fetch rows an older copy of the app skipped past. The server keeps a field it is not sent (see `vehicle_id` in the sync upserts) so older copies of the app don't wipe it.
 - **Sign-in limit in tests.** Sign-in is limited to 20 attempts per address per 15 minutes, counted in the database. A test suite that signs in more often than that from one address will start failing with 429.
 - **Two-step codes in tests.** A code can't be used twice. After turning two-step on with the code for one time step, sign in with the next step's code or a recovery code.
-- **Restore.** A restore keeps the backup history, the activity log and "Backups to keep" as they were before it. It disconnects Claude and puts change requests, suggestions and the error log back to the time of the backup.
+- **Restore.** A restore keeps the backup history, the activity log, "Backups to keep", job runs, release checklist marks, site settings and signed-in devices as they were before it. It disconnects Claude and puts change requests, suggestions and the error log back to the time of the backup.
 
 ## Known gaps
 
@@ -69,14 +69,16 @@ Not yet tested against the real thing:
 - Deleting a backup whose S3 bucket or prefix has changed, against real S3.
 
 Worth fixing:
-- Downloading or restoring a backup whose file is missing from S3 shows the storage service's raw message (`Access Denied.`) and is logged as a server error. It should be a plain "that backup's file is no longer there".
 - `README.md`'s Settings screenshot predates vehicles, two-step sign-in and the connector.
-- Admins can only read the error log through the connector. There is no screen for it in the app.
 
 Decisions made, in case they come up again:
 - "Forgot your password?" emails the username, so it only works for accounts whose username is an email address.
+- **Settings come from two places.** Code reads `setting('NAME')` (settings.js), never `process.env.NAME`, for anything on Site settings: a value saved in the app wins over the environment variable. Saved secrets are encrypted with a key from `SETTINGS_KEY`, else `JWT_SECRET`.
+- **Sessions.** A sign-in token names its session (`sid`); `authenticate` refuses one whose session was signed out. Tokens from before 1.2.3 have no `sid` and stay valid until the password changes or "Sign out all other devices" is used. Bumping `token_version` still signs out every device at once.
+- **Maintenance mode** is checked in `index.js` before any `/api/` route: only admins (and sign-in itself) get through, everyone else gets 503 with `maintenance: true`, which the app treats like being offline.
 - Authenticator secrets are stored unencrypted, so they are in every backup. Encrypting them with `JWT_SECRET` would lock everyone out if that secret changed.
-- The connector cannot change anything directly. It files requests that an administrator approves in the app.
+- The connector cannot change anything directly. It files requests that an administrator approves in the app. The one exception is `save_check`, which records Claude's own result for a release checklist line beside the person's mark; it changes no data or settings.
+- **Try it lines.** Each version in `CHANGELOG.md` should end with a `### Try it` list: short things a person can try to check that release. They become the release checklist in the app (Settings → Release checklist) and show on the Status page until marked. Lines are matched by their text, so rewording one clears its marks. The Docker image copies `CHANGELOG.md` next to `package.json` for this.
 - Suggestions left through the connector are stored in the app, not written to the repository, because the app has no access to GitHub. A Claude session in the repository with the connector attached reads them with `list_suggestions`, adds them to `ROADMAP.md` and calls `mark_suggestion_added`.
 
 `ROADMAP.md` has the backlog of features not yet built.

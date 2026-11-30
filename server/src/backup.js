@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { query, migrate } from './db.js';
 import { HttpError } from './http.js';
 import { logError } from './errors.js';
+import { setting } from './settings.js';
 
 const env = process.env;
 export const BACKUP_DIR = path.resolve(env.BACKUP_DIR || '/backups');
@@ -35,15 +36,16 @@ export async function setKeep(n) {
 
 /** BACKUP_TARGET = local | s3 | both */
 export function defaultTargets() {
-  const t = (env.BACKUP_TARGET || 'local').toLowerCase();
+  const t = (setting('BACKUP_TARGET') || 'local').toLowerCase();
   if (t === 'both') return ['local', 's3'];
   return [t === 's3' ? 's3' : 'local'];
 }
-export const s3Configured = () => !!env.S3_BUCKET;
+export const s3Configured = () => !!setting('S3_BUCKET');
 
 // ── S3 (AWS, MinIO, Backblaze B2, Wasabi, Cloudflare R2…) ──
 let s3mod;
 let s3client;
+let s3for = '';
 async function s3() {
   if (!s3mod) {
     try {
@@ -51,16 +53,35 @@ async function s3() {
     } catch {
       throw new Error('S3 support is not installed (npm install @aws-sdk/client-s3)');
     }
-    s3client = new s3mod.S3Client({
-      region: env.S3_REGION || 'eu-west-2',
-      endpoint: env.S3_ENDPOINT || undefined,
-      forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
-      // Credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, or an instance role.
-    });
   }
+  // Rebuilt whenever Site settings change.
+  const keyId = setting('AWS_ACCESS_KEY_ID');
+  const secretKey = setting('AWS_SECRET_ACCESS_KEY');
+  const config = {
+    region: setting('S3_REGION') || 'eu-west-2',
+    endpoint: setting('S3_ENDPOINT') || undefined,
+    forcePathStyle: setting('S3_FORCE_PATH_STYLE') === 'true',
+    // Keys from Site settings or the environment; without them, the SDK's own chain (e.g. an instance role).
+    credentials: keyId && secretKey ? { accessKeyId: keyId, secretAccessKey: secretKey } : undefined,
+  };
+  const sig = JSON.stringify(config);
+  if (!s3client || sig !== s3for) { s3client = new s3mod.S3Client(config); s3for = sig; }
   return { m: s3mod, c: s3client };
 }
-const s3Prefix = () => (env.S3_PREFIX ?? 'mileage-tracker/').replace(/^\/+/, '');
+const bucket = () => setting('S3_BUCKET');
+const sse = () => setting('S3_SSE') || undefined;
+
+/** Check S3 works with the current settings: list the backup folder, then write and delete a small file. */
+export async function testS3() {
+  if (!s3Configured()) throw new HttpError(400, 'Set the S3 bucket first');
+  const { m, c } = await s3();
+  const Key = `${s3Prefix()}write-test-${Date.now()}.txt`;
+  await c.send(new m.ListObjectsV2Command({ Bucket: bucket(), Prefix: s3Prefix(), MaxKeys: 1 }));
+  await c.send(new m.PutObjectCommand({ Bucket: bucket(), Key, Body: 'Mileage Tracker S3 test', ServerSideEncryption: sse() }));
+  await c.send(new m.DeleteObjectCommand({ Bucket: bucket(), Key }));
+  return `Listed, wrote and deleted a test file in s3://${bucket()}/${s3Prefix()}`;
+}
+const s3Prefix = () => (setting('S3_PREFIX') ?? 'mileage-tracker/').replace(/^\/+/, '');
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
@@ -95,11 +116,11 @@ async function pruneLocal(keep) {
 
 async function pruneS3(keep) {
   const { m, c } = await s3();
-  const list = await c.send(new m.ListObjectsV2Command({ Bucket: env.S3_BUCKET, Prefix: s3Prefix() }));
+  const list = await c.send(new m.ListObjectsV2Command({ Bucket: bucket(), Prefix: s3Prefix() }));
   const keys = (list.Contents || []).map((o) => o.Key).filter((k) => /mileage-.*\.dump$/.test(k)).sort();
   const old = keys.slice(0, Math.max(0, keys.length - keep));
   if (old.length) {
-    await c.send(new m.DeleteObjectsCommand({ Bucket: env.S3_BUCKET, Delete: { Objects: old.map((Key) => ({ Key })) } }));
+    await c.send(new m.DeleteObjectsCommand({ Bucket: bucket(), Delete: { Objects: old.map((Key) => ({ Key })) } }));
   }
   await forget('s3', old.map((k) => path.posix.basename(k)));
   return old.length;
@@ -162,14 +183,14 @@ export async function runBackup({ targets = defaultTargets(), createdBy = 'sched
         row.location = path.join(BACKUP_DIR, filename);
         await fsp.copyFile(tmp, row.location, fs.constants.COPYFILE_EXCL);
       } else if (target === 's3') {
-        if (!s3Configured()) throw new Error('S3_BUCKET is not set');
+        if (!s3Configured()) throw new Error('No S3 bucket is set (Settings, Site settings, or S3_BUCKET)');
         const { m, c } = await s3();
         const Key = s3Prefix() + filename;
         await c.send(new m.PutObjectCommand({
-          Bucket: env.S3_BUCKET, Key, Body: fs.createReadStream(tmp), ContentLength: size,
-          ContentType: 'application/octet-stream', ServerSideEncryption: env.S3_SSE || undefined,
+          Bucket: bucket(), Key, Body: fs.createReadStream(tmp), ContentLength: size,
+          ContentType: 'application/octet-stream', ServerSideEncryption: sse(),
         }));
-        row.location = `s3://${env.S3_BUCKET}/${Key}`;
+        row.location = `s3://${bucket()}/${Key}`;
       } else {
         throw new Error(`Unknown backup target "${target}"`);
       }
@@ -195,13 +216,25 @@ export async function fetchBackupFile(b) {
   if (b.target === 'local') {
     // Only ever read from inside the backup folder.
     const p = path.resolve(b.location);
-    if (!p.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(p)) throw new Error('Backup file is no longer on disk');
+    if (!p.startsWith(BACKUP_DIR + path.sep) || !fs.existsSync(p)) {
+      throw new HttpError(410, "That backup's file is no longer in the backup folder. Delete the entry to tidy the list.");
+    }
     return { path: p, temp: false };
   }
   const match = /^s3:\/\/([^/]+)\/(.+)$/.exec(b.location);
   if (!match) throw new Error('Bad S3 location');
   const { m, c } = await s3();
-  const obj = await c.send(new m.GetObjectCommand({ Bucket: match[1], Key: match[2] }));
+  let obj;
+  try {
+    obj = await c.send(new m.GetObjectCommand({ Bucket: match[1], Key: match[2] }));
+  } catch (e) {
+    // Without permission to list the bucket, S3 answers "Access Denied" for a file that isn't there.
+    const status = e.$metadata?.httpStatusCode;
+    if (e.name === 'NoSuchKey' || e.name === 'AccessDenied' || status === 403 || status === 404) {
+      throw new HttpError(410, `That backup's file is no longer in the S3 bucket (${b.location}), or the app may no longer read it. Delete the entry to tidy the list.`);
+    }
+    throw e;
+  }
   const tmp = path.join(os.tmpdir(), `restore-${Date.now()}-${path.basename(b.filename)}`);
   await pipeline(obj.Body, fs.createWriteStream(tmp));
   return { path: tmp, temp: true };
@@ -224,6 +257,9 @@ export async function deleteBackupFile(b) {
   await c.send(new m.DeleteObjectCommand({ Bucket: match[1], Key: match[2] }));
 }
 
+// Site settings and signed-in devices are about this server too: a restore mustn't change where backups go or sign people out.
+const KEPT_TABLES = ['job_runs', 'checklist_marks', 'site_settings', 'sessions'];
+
 /** Replace the database contents with a backup, then tell devices to re-download. */
 export async function restoreBackup(b) {
   const file = await fetchBackupFile(b);
@@ -233,6 +269,9 @@ export async function restoreBackup(b) {
   const { rows: activity } = await query('SELECT * FROM audit_log ORDER BY id');
   // And how many backups to keep: restoring old data shouldn't quietly change what gets deleted.
   const keep = await getKeep();
+  // Likewise the record of background jobs and the release checklist, which are about this server, not the data.
+  const kept = {};
+  for (const t of KEPT_TABLES) kept[t] = (await query(`SELECT coalesce(json_agg(x), '[]') AS rows FROM ${t} x`)).rows[0].rows;
   try {
     await run('pg_restore', ['--clean', '--if-exists', '--no-owner', '--no-privileges', '--single-transaction',
       '--dbname', env.DATABASE_URL, file.path]);
@@ -248,6 +287,11 @@ export async function restoreBackup(b) {
     }
     await query("SELECT setval(pg_get_serial_sequence('backups','id'), GREATEST((SELECT max(id) FROM backups), 1))");
     await setKeep(keep);
+    for (const t of KEPT_TABLES) {
+      await query(`TRUNCATE ${t}`);
+      await query(`INSERT INTO ${t} SELECT * FROM json_populate_recordset(null::${t}, $1)`, [JSON.stringify(kept[t])]);
+    }
+    await query("SELECT setval(pg_get_serial_sequence('job_runs','id'), GREATEST((SELECT max(id) FROM job_runs), 1))");
     await query('TRUNCATE audit_log');
     for (const r of activity) {
       await query('INSERT INTO audit_log (id,at,actor,action,target,detail,ip) VALUES ($1,$2,$3,$4,$5,$6,$7)',
@@ -263,53 +307,37 @@ export async function restoreBackup(b) {
 
 // ── Schedule: BACKUP_TIME=HH:MM (server local time, TZ env) runs daily. Empty or "off" disables. ──
 export function backupSchedule() {
-  const t = (env.BACKUP_TIME ?? '02:00').trim();
+  const t = (setting('BACKUP_TIME') ?? '02:00').trim();
   return /^([01]?\d|2[0-3]):[0-5]\d$/.test(t) ? `daily at ${t}` : 'off';
 }
 
-export function startBackupSchedule() {
-  const t = (env.BACKUP_TIME ?? '02:00').trim();
-  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) {
-    if (t && t !== 'off') console.warn(`BACKUP_TIME "${t}" is not HH:MM; scheduled backups are off.`);
-    return;
-  }
+/** When the next scheduled backup is due after `now`, or null when scheduled backups are off. */
+export function nextBackupAt(now = new Date()) {
+  const t = (setting('BACKUP_TIME') ?? '02:00').trim();
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) return null;
   const [h, mi] = t.split(':').map(Number);
-  const scheduleNext = () => {
-    const now = new Date();
-    const next = new Date(now);
-    next.setHours(h, mi, 0, 0);
-    if (next <= now) next.setDate(next.getDate() + 1);
-    setTimeout(async () => {
-      try {
-        const results = await runBackup({ createdBy: 'schedule' });
-        for (const r of results) {
-          console.log(`Scheduled backup to ${r.target}: ${r.status} ${r.location || ''} ${r.error || ''}`);
-          if (r.status !== 'ok') await logError('job', new Error(`Scheduled backup to ${r.target} failed: ${r.error}`), { job: 'scheduled backup' });
-        }
-      } catch (e) {
-        console.error('Scheduled backup failed:', e);
-        await logError('job', e, { job: 'scheduled backup' });
-      }
-      scheduleNext();
-    }, next - now);
-  };
-  scheduleNext();
-  console.log(`Scheduled backups: daily at ${t} (${env.TZ || 'server time'})`);
+  const next = new Date(now);
+  next.setHours(h, mi, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next;
 }
-
+export function warnAboutBackupTime() {
+  const t = (setting('BACKUP_TIME') ?? '02:00').trim();
+  if (t && t !== 'off' && !nextBackupAt()) console.warn(`BACKUP_TIME "${t}" is not HH:MM; scheduled backups are off.`);
+}
 
 // User report PDFs are separate from rotating database dumps and never auto-pruned.
 export async function putReportObject(Key, Body) {
   const { m, c } = await s3();
-  await c.send(new m.PutObjectCommand({ Bucket: env.S3_BUCKET, Key, Body, ContentType: 'application/pdf', ServerSideEncryption: env.S3_SSE || undefined }));
+  await c.send(new m.PutObjectCommand({ Bucket: bucket(), Key, Body, ContentType: 'application/pdf', ServerSideEncryption: sse() }));
 }
 export async function getReportObject(Key) {
   const { m, c } = await s3();
-  const obj = await c.send(new m.GetObjectCommand({ Bucket: env.S3_BUCKET, Key }));
+  const obj = await c.send(new m.GetObjectCommand({ Bucket: bucket(), Key }));
   return Buffer.from(await obj.Body.transformToByteArray());
 }
 export async function deleteReportObject(Key) {
   const { m, c } = await s3();
-  await c.send(new m.DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key }));
+  await c.send(new m.DeleteObjectCommand({ Bucket: bucket(), Key }));
 }
 export const reportObjectKey = (userId, id) => `${s3Prefix().replace(/\/?$/, '/')}reports/${userId}/${id}.pdf`;

@@ -7,10 +7,11 @@ import { HttpError, createRouter, sendFile, sendBytes } from './http.js';
 import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js';
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
 import { mailConfigured, appUrl, sendMail } from './mail.js';
+import { maintenanceOn, maintenanceMessage } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
 import {
-  authenticate, authenticateAdmin, hashPassword, verifyPassword, signToken, publicUser, DUMMY_HASH,
+  authenticate, authenticateAdmin, hashPassword, verifyPassword, signToken, publicUser, DUMMY_HASH, startSession, SESSION_DAYS,
 } from './auth.js';
 import {
   runBackup, restoreBackup, fetchBackupFile, defaultTargets, s3Configured, BACKUP_DIR, backupSchedule,
@@ -79,16 +80,22 @@ export async function checkSignIn({ username: rawName, password: rawPassword, co
   return { user };
 }
 
-api.post('/api/auth/login', async ({ body, ip }) => {
+api.post('/api/auth/login', async (req) => {
+  const { body, ip } = req;
   const { user, error, twoFactorRequired } = await checkSignIn({ ...body, ip });
   // An error status, so a copy of the app from before two-step sign-in shows the message rather than signing in.
   if (twoFactorRequired) return { status: 401, body: { error, twoFactorRequired: true } };
   if (error) throw new HttpError(401, error);
-  return { token: signToken(user), user: publicUser(user) };
+  // During maintenance only admins get in.
+  if (maintenanceOn() && !user.is_admin) return { status: 503, body: { error: maintenanceMessage(), maintenance: true } };
+  return { token: await startSession(user, req), user: publicUser(user) };
 });
 
 /** What the sign-in screen can offer on this server. */
-api.get('/api/auth/options', async () => ({ passwordReset: mailConfigured() }));
+api.get('/api/auth/options', async () => ({
+  passwordReset: mailConfigured(),
+  maintenance: maintenanceOn() ? maintenanceMessage() : null,
+}));
 
 // ───────────────────────── Password reset by email ─────────────────────────
 // Only for accounts whose username is an email address. The reply never says whether the account exists.
@@ -162,7 +169,57 @@ api.post('/api/auth/password', async (req) => {
     [await hashPassword(String(req.body.newPassword)), me.id]
   );
   await audit(me, 'auth.password_change', { target: me.username, ip: req.ip });
-  return { token: signToken(rows[0]), user: publicUser(rows[0]) };
+  return { token: await keepThisSession(rows[0], me, req), user: publicUser(rows[0]) };
+});
+
+/** After token_version went up: a fresh token for this device, which stays in the list of sessions. */
+async function keepThisSession(user, me, req) {
+  if (!me.session_id) return startSession(user, req);
+  await query('UPDATE sessions SET token_version=$2 WHERE id=$1', [me.session_id, user.token_version]);
+  return signToken(user, me.session_id);
+}
+
+// ───────────────────────── Signed-in devices ─────────────────────────
+
+/** This person's signed-in devices, newest first. Sessions from before a password change don't count. */
+api.get('/api/auth/sessions', async (req) => {
+  const me = await authenticate(req);
+  const { rows } = await query(
+    `SELECT id, device, ip, created_at, last_seen_at FROM sessions
+     WHERE user_id=$1 AND revoked_at IS NULL AND token_version=$2 AND created_at > now() - make_interval(days => $3)
+     ORDER BY last_seen_at DESC`, [me.id, me.token_version, SESSION_DAYS]);
+  return {
+    sessions: rows.map((s) => ({ id: s.id, device: s.device, ip: s.ip, signedInAt: s.created_at, lastSeenAt: s.last_seen_at, current: s.id === me.session_id })),
+    // Signed in before devices were recorded: they can't be listed, but "Sign out other devices" covers them.
+    olderSignIns: !me.session_id,
+  };
+});
+
+api.delete('/api/auth/sessions/:id', async (req) => {
+  const me = await authenticate(req);
+  if (req.params.id === me.session_id) throw new HttpError(400, 'Use Sign out to sign out this device');
+  if (!UUID_RE.test(req.params.id)) throw new HttpError(404, 'That device is already signed out');
+  const { rows } = await query(
+    'UPDATE sessions SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL RETURNING device', [req.params.id, me.id]);
+  if (!rows[0]) throw new HttpError(404, 'That device is already signed out');
+  await audit(me, 'auth.sign_out_device', { target: me.username, detail: { device: rows[0].device }, ip: req.ip });
+  return { ok: true };
+});
+
+/** Sign out everywhere else, including devices signed in before they were recorded. This one stays signed in. */
+api.post('/api/auth/sessions/sign-out-others', async (req) => {
+  const me = await authenticate(req);
+  const { rows } = await query('UPDATE users SET token_version=token_version+1, updated_at=now() WHERE id=$1 RETURNING *', [me.id]);
+  await query('UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2', [me.id, me.session_id]);
+  await audit(me, 'auth.sign_out_others', { target: me.username, ip: req.ip });
+  return { token: await keepThisSession(rows[0], me, req), user: publicUser(rows[0]) };
+});
+
+/** This device signs out: its session ends on the server too. */
+api.post('/api/auth/logout', async (req) => {
+  const me = await authenticate(req).catch(() => null);
+  if (me?.session_id) await query('UPDATE sessions SET revoked_at=now() WHERE id=$1', [me.session_id]);
+  return { ok: true };
 });
 
 // ───────────────────────── Two-step sign-in ─────────────────────────

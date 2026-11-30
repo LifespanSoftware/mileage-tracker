@@ -6,7 +6,8 @@ import { syncSoon } from '../sync.js';
 import { addReceipts, getReceiptBlob } from '../receipts.js';
 import { buildReport, fuelSummary, pencePerLitre } from '../calc.js';
 import { OfflineError } from '../api.js';
-import { Empty, Field, Sheet, parseNum, useToast } from '../ui.jsx';
+import { Empty, Field, SearchBox, Sheet, parseNum, useToast } from '../ui.jsx';
+import { fuelText, searchList } from '../search.js';
 import { fmtDate, fmtPounds, monthName, today, uuid, plural } from '../util.js';
 import { VehicleField } from '../VehicleField.jsx';
 import { defaultVehicleId, vehicleName } from '../vehicles.js';
@@ -294,22 +295,25 @@ export function FuelScreen({ claimStartDay }) {
   const [month, setMonth] = useState(() => currentMonth(today(), "fuel", settings));
   const [editing, setEditing] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState('');
 
   const period = reportPeriod(month, "fuel", settings);
   const mileagePeriod = reportPeriod(month, "mileage", settings);
   const sum = useMemo(() => fuelSummary({ fuel: liveFuel, ...period }), [liveFuel, period.from, period.to]); // eslint-disable-line react-hooks/exhaustive-deps
   const claim = useMemo(() => buildReport({ trips: liveTrips, rates: liveRates, ...mileagePeriod }), [liveTrips, liveRates, mileagePeriod.from, mileagePeriod.to]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const found = useMemo(() => searchList(liveFuel, query, (f) => fuelText(f, vehicles)), [liveFuel, vehicles, query]);
+  const foundPence = found.reduce((s, f) => s + f.amountPence, 0);
   const months = useMemo(() => {
     const by = new Map();
-    for (const f of [...liveFuel].sort((a, b) => (a.purchaseDate < b.purchaseDate ? 1 : -1))) {
+    for (const f of [...found].sort((a, b) => (a.purchaseDate < b.purchaseDate ? 1 : -1))) {
       const k = f.purchaseDate.slice(0, 7);
       if (!by.has(k)) by.set(k, { key: k, rows: [], pence: 0 });
       by.get(k).rows.push(f);
       by.get(k).pence += f.amountPence;
     }
     return [...by.values()];
-  }, [liveFuel]);
+  }, [found]);
 
   return (
     <div className="screen">
@@ -328,7 +332,17 @@ export function FuelScreen({ claimStartDay }) {
         {sum.avgPencePerLitre && <p className="muted small mt-s">{fmtLitres(sum.litres)} at an average of {fmtPpl(sum.avgPencePerLitre)}</p>}
       </section>
 
-      {months.length === 0 && (
+      {liveFuel.length > 0 && (
+        <SearchBox value={query} onChange={setQuery} label="Search fuel" placeholder="Search fuel"
+          result={`${plural(found.length, 'purchase')}, ${fmtPounds(foundPence)}`} />
+      )}
+      {liveFuel.length > 0 && months.length === 0 && (
+        <Empty title="No fuel matches">
+          <p>Nothing has every word of "{query.trim()}" in its retailer, vehicle, date, amount or litres.</p>
+          <button type="button" className="btn btn-quiet" onClick={() => setQuery('')}>Clear search</button>
+        </Empty>
+      )}
+      {liveFuel.length === 0 && (
         <Empty title="No fuel logged yet">
           <p>Add each fill-up with a photo of the receipt.</p>
         </Empty>

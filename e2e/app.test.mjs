@@ -1,5 +1,6 @@
-// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, second device,
-// two-step sign-in, password reset by email, backups, the activity log and the Claude connector.
+// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device,
+// two-step sign-in, password reset by email, backups, the activity log, the Claude connector, the admin screens, site settings,
+// maintenance mode and signed-in devices.
 // Needs a server on an EMPTY database with ADMIN_PASSWORD, APP_URL, SMTP_HOST=127.0.0.1 and SMTP_PORT set
 // and ADMIN_USERNAME unset (run.mjs does this):
 //   BASE=http://localhost:3000 ADMIN_PASSWORD=... SMTP_PORT=... node e2e/app.test.mjs
@@ -30,8 +31,9 @@ async function newDevice() {
   page.setDefaultTimeout(15000);
   pages.push(page);
   // Anything the browser refuses (e.g. under the Content-Security-Policy) or the app throws fails the run.
-  // (A refused request is logged by the browser too; wrong passwords and codes are part of the test.)
-  page.on('console', (m) => { if (m.type() === 'error' && !/the server responded with a status of 40[01] /.test(m.text())) problems.push(m.text()); });
+  // (A refused request is logged by the browser too; wrong passwords and codes, and signing in during
+  // maintenance mode (503), are part of the test.)
+  page.on('console', (m) => { if (m.type() === 'error' && !/the server responded with a status of (40[01]|503) /.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
   // Nothing may be fetched from another origin.
   await context.route((url) => url.origin !== new URL(BASE).origin, (route) => { problems.push(`external request: ${route.request().url()}`); route.abort(); });
@@ -212,6 +214,51 @@ try {
   await rows.filter({ hasText: 'Client visit Bath' }).filter({ hasText: '52000 to 52047.2' }).filter({ hasText: '47.2' }).waitFor();
   step('journeys imported from a CSV file, without duplicating existing ones');
 
+  // ── Search the lists, and save with Ctrl+S ──
+  const search = page.getByRole('searchbox', { name: 'Search journeys' });
+  await page.getByRole('heading', { name: 'Journeys' }).click(); // not in a text box
+  await page.keyboard.press('/');
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true, '/ goes to the search box');
+  await page.keyboard.type('swansea van');
+  await assertCount(rows, 1);
+  await page.getByText('1 journey, 61.5 mi').waitFor();
+  await search.fill('february 2025');
+  await assertCount(rows, 2);
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '', 'Esc clears the search');
+  await assertCount(rows, 4);
+  await search.fill('nowhere at all');
+  await page.getByText('No journeys match').waitFor();
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await assertCount(rows, 4);
+  await page.getByRole('heading', { name: 'Journeys' }).click();
+  await page.keyboard.press('Control+k');
+  assert.equal(await search.evaluate((el) => el === document.activeElement), true, 'Ctrl+K goes to the search box');
+
+  await rows.filter({ hasText: 'Client visit Bath' }).getByRole('button').click();
+  await page.locator('dialog[open]').getByLabel('Where and why').fill('Client visit Bath and Wells');
+  await page.keyboard.press('Control+s');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  await rows.filter({ hasText: 'Client visit Bath and Wells' }).filter({ hasText: '47.2' }).waitFor();
+
+  await tab(page, 'Fuel');
+  await page.getByRole('searchbox', { name: 'Search fuel' }).fill('tesco 59.19');
+  await assertCount(page.locator('.logbook li'), 1);
+  await page.getByRole('searchbox', { name: 'Search fuel' }).fill('shell');
+  await page.getByText('No fuel matches').waitFor();
+
+  await tab(page, 'Settings');
+  await page.getByRole('heading', { name: 'Settings' }).first().click();
+  await page.keyboard.press('Control+s');
+  await page.getByText('Click in the part you want to save, then press Ctrl+S').waitFor();
+  await tab(page, 'Log');
+  await page.getByRole('radio', { name: 'Miles' }).click();
+  await page.getByLabel('Business miles').fill('3');
+  await page.getByLabel('Where and why').fill('Post office');
+  await page.keyboard.press('Control+s');
+  await page.getByText('Saved 3.0 miles').waitFor();
+  step('lists searched, and changes saved with Ctrl+S');
+
   // ── Everything reaches a second device ──
   await synced(page);
   const phone = await newDevice();
@@ -290,8 +337,8 @@ try {
   await tablet.getByRole('button', { name: 'Sign in' }).click();
   await tablet.getByRole('navigation', { name: 'Main' }).waitFor();
   // The reset signed the other devices out.
+  // On Settings an admin's device asks the server what needs attention, which notices straight away.
   await tab(laptop, 'Settings');
-  await laptop.getByRole('button', { name: 'Sync now' }).click();
   await laptop.getByText('Your session ended').waitFor();
   step('password reset by email, then sign-in with a recovery code');
 
@@ -416,6 +463,111 @@ try {
   const cut = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.access_token}` }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
   assert.equal(cut.status, 401);
   step('Claude connector: web sign-in, errors, an approved change, disconnect');
+
+  // ── Administration: status, error log, scheduled jobs, release checklist, what's new ──
+  await tablet.locator('.back').click();
+  const statusLink = tablet.getByRole('button', { name: /^Status/ });
+  await statusLink.getByText(/needs? attention$/).waitFor();
+  await statusLink.click();
+  const attention = tablet.locator('.attention');
+  await attention.getByText('1 unresolved error').waitFor();
+  await attention.getByText(/to try in version \d/).waitFor();
+  await attention.getByText('1 unresolved error').click();
+  await tablet.getByRole('heading', { name: 'Error log' }).waitFor();
+  const crashEntry = tablet.locator('.errors li').filter({ hasText: 'Browser test crash' });
+  await crashEntry.getByText('In the app').waitFor();
+  await crashEntry.getByText('Details').click();
+  await crashEntry.getByText('admin@example.com').waitFor();
+  await crashEntry.getByRole('button', { name: 'Resolve' }).click();
+  await tablet.getByText('No open errors').waitFor();
+  await tablet.getByRole('radio', { name: 'Resolved (1)' }).click();
+  await crashEntry.waitFor();
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Scheduled jobs/ }).click();
+  const tidy = tablet.locator('.job').filter({ hasText: 'Tidy receipt photos' });
+  await tidy.getByText('when the server started').waitFor();
+  await tidy.getByRole('button', { name: 'Run now' }).click();
+  await tidy.getByText('by admin@example.com').waitFor();
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Release checklist/ }).click();
+  const firstCheck = tablet.locator('.check-line').first();
+  await firstCheck.getByLabel('Note').fill('Works on the tablet');
+  await firstCheck.getByRole('button', { name: 'Pass' }).click();
+  await firstCheck.getByText(/^Passed by admin@example\.com/).waitFor();
+  assert.equal(await firstCheck.getByRole('button', { name: 'Pass' }).getAttribute('aria-pressed'), 'true');
+
+  await tablet.locator('.back').click();
+  await tablet.getByRole('link', { name: "What's new" }).click();
+  await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
+  assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
+  step('admin screens: status, error log, scheduled jobs, release checklist, what\'s new');
+
+  // ── Site settings: a test email, a setting saved with Ctrl+S, maintenance mode ──
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Site settings/ }).click();
+  const emailForm = tablet.locator('form').filter({ has: tablet.getByRole('heading', { name: 'Email', exact: true }) });
+  await emailForm.getByText("From the server's environment").first().waitFor();
+  const testMail = mail.next();
+  await emailForm.getByLabel('Send a test email to').fill('boss@example.com');
+  await emailForm.getByRole('button', { name: 'Send test email' }).click();
+  assert.match((await testMail).text, /Email works/);
+  await tablet.getByText('Sent to boss@example.com').waitFor();
+  await emailForm.getByLabel('From', { exact: true }).fill('Mileage <mileage@example.com>');
+  await tablet.keyboard.press('Control+s');
+  await emailForm.getByText('Saved here').waitFor();
+
+  const adminToken = await tablet.evaluate(() => localStorage.getItem('mt.token'));
+  const created = await fetch(`${BASE}/api/users`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ username: 'driver@example.com', password: 'given-pass-1' }),
+  });
+  assert.ok(created.ok, `creating a user: ${created.status}`);
+  const maintenanceForm = tablet.locator('form').filter({ has: tablet.getByRole('heading', { name: /^Maintenance mode/ }) });
+  await maintenanceForm.getByLabel('Maintenance mode on').check();
+  await maintenanceForm.getByLabel('Message').fill('Back at six.');
+  tablet.once('dialog', (d) => d.accept());
+  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor();
+  const driver = await newDevice();
+  await driver.goto(BASE);
+  await driver.getByText('Back at six. Administrators can still sign in.').waitFor();
+  await driver.getByLabel('Email or username').fill('driver@example.com');
+  await driver.getByLabel('Password').fill('given-pass-1');
+  await driver.getByRole('button', { name: 'Sign in' }).click();
+  await driver.getByRole('alert').filter({ hasText: 'Back at six.' }).waitFor();
+  await maintenanceForm.getByLabel('Maintenance mode on').uncheck();
+  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor({ state: 'detached' });
+  step('site settings: test email, a setting saved, maintenance mode on and off');
+
+  // ── Signed-in devices: sign out the others ──
+  await driver.getByRole('button', { name: 'Sign in' }).click();
+  await driver.getByLabel('Password you were given').fill('given-pass-1');
+  await driver.getByLabel('New password', { exact: true }).fill('driver-own-pass');
+  await driver.getByLabel('New password again').fill('driver-own-pass');
+  await driver.getByRole('button', { name: 'Save password' }).click();
+  await driver.getByRole('navigation', { name: 'Main' }).waitFor();
+  const driver2 = await newDevice();
+  await driver2.goto(BASE);
+  await driver2.getByLabel('Email or username').fill('driver@example.com');
+  await driver2.getByLabel('Password').fill('driver-own-pass');
+  await driver2.getByRole('button', { name: 'Sign in' }).click();
+  await driver2.getByRole('navigation', { name: 'Main' }).waitFor();
+  await tab(driver, 'Settings');
+  const devices = driver.locator('section').filter({ has: driver.getByRole('heading', { name: 'Signed-in devices' }) });
+  await devices.getByText('This device').waitFor();
+  await assertCount(devices.locator('li'), 2);
+  driver.once('dialog', (d) => d.accept());
+  await devices.getByRole('button', { name: 'Sign out all other devices' }).click();
+  await devices.getByText("You're not signed in anywhere else.").waitFor();
+  await tab(driver2, 'Settings');
+  await driver2.getByText('Your session ended').waitFor();
+  await tab(driver, 'Journeys');
+  await tab(driver, 'Settings');
+  await devices.getByText('This device').waitFor(); // still signed in here
+  step('signed-in devices listed, and the others signed out');
 
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');

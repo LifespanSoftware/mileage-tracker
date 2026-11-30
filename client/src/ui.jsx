@@ -131,3 +131,104 @@ export function NavIcon({ name }) {
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{Icon[name]}</svg>
   );
 }
+
+/** ⌘ on a Mac, iPhone or iPad; Ctrl+ elsewhere. */
+export const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl+';
+
+/**
+ * Submit whatever is being worked on, as its Save button would: the form in the topmost open sheet,
+ * else the form the cursor is in, else the only form on the page. Returns why nothing was saved, or null.
+ */
+export function saveCurrentForm(doc = document) {
+  const sheets = [...doc.querySelectorAll('dialog[open]')];
+  const top = sheets[sheets.length - 1];
+  let form = null;
+  if (top) {
+    // A sheet's own form, not the form a nested sheet happens to sit inside.
+    form = [...top.querySelectorAll('form')].find((f) => f.closest('dialog') === top) || null;
+    if (!form) return 'Nothing to save here';
+  } else {
+    const submitOf = (f) => [...f.querySelectorAll('button[type="submit"]')].find((b) => b.closest('form') === f);
+    const forms = [...doc.querySelectorAll('main form')].filter(submitOf);
+    form = doc.activeElement?.closest?.('form') || (forms.length === 1 ? forms[0] : null);
+    if (!form) return forms.length ? `Click in the part you want to save, then press ${MOD_KEY}S` : 'Nothing to save here';
+  }
+  const button = [...form.querySelectorAll('button[type="submit"]')].find((b) => b.closest('form') === form);
+  if (!button) return 'Nothing to save here';
+  if (button.disabled) return 'Nothing to save yet';
+  form.requestSubmit(button);
+  return null;
+}
+
+const typingIn = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
+/**
+ * Keyboard shortcuts for the whole app:
+ *   Ctrl+S / ⌘S        save (see saveCurrentForm)
+ *   / or Ctrl+K / ⌘K   go to the page's search box
+ *   Ctrl+F / ⌘F        the same on a page with a search box; pressed again, the browser's own find
+ */
+export function KeyboardShortcuts() {
+  const toast = useToast();
+  useEffect(() => {
+    function onKey(e) {
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+      const key = (e.key || '').toLowerCase();
+      if (mod && key === 's') {
+        e.preventDefault(); // never the browser's "Save page as"
+        if (e.repeat) return;
+        const why = saveCurrentForm();
+        // A toast can't show above an open sheet, so only say why on the page itself.
+        if (why && !document.querySelector('dialog[open]')) toast(why);
+        return;
+      }
+      const search = document.querySelector('[data-search]');
+      if (!search || document.querySelector('dialog[open]')) return;
+      const wanted = (mod && key === 'k')
+        || (mod && key === 'f' && document.activeElement !== search)
+        || (key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingIn(e.target));
+      if (wanted) {
+        e.preventDefault();
+        search.focus();
+        search.select();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toast]);
+  return null;
+}
+
+/** Search box for a list. Esc clears it. */
+export function SearchBox({ value, onChange, label, placeholder, result }) {
+  const id = useId();
+  return (
+    <div className="search" role="search">
+      <label htmlFor={id} className="visually-hidden">{label}</label>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" />
+      </svg>
+      <input id={id} type="search" data-search value={value} placeholder={placeholder}
+        autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search"
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); } }} />
+      {!value && <kbd className="search-key" aria-hidden="true">/</kbd>}
+      {value && <span className="search-result" role="status">{result}</span>}
+    </div>
+  );
+}
+
+/**
+ * Inline markdown from CHANGELOG.md: `code`, **bold** and [links](https://…). Built as React
+ * elements, never as HTML. Links to other files in the repository show as plain text.
+ */
+export function Md({ text }) {
+  const parts = String(text ?? '').split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)\s]+\))/g);
+  return parts.map((p, i) => {
+    if (/^`[^`]+`$/.test(p)) return <code key={i}>{p.slice(1, -1)}</code>;
+    if (/^\*\*[^*]+\*\*$/.test(p)) return <strong key={i}>{p.slice(2, -2)}</strong>;
+    const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(p);
+    if (link) return /^https:\/\//.test(link[2]) ? <a key={i} href={link[2]} target="_blank" rel="noopener noreferrer">{link[1]}</a> : link[1];
+    return p;
+  });
+}

@@ -1,0 +1,287 @@
+// Administration: the status page and its "Needs attention" list, the error log, scheduled jobs,
+// the release checklist, and the changelog (which every signed-in person can read).
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { query } from './db.js';
+import { HttpError } from './http.js';
+import { authenticate, authenticateAdmin } from './auth.js';
+import { api } from './api.js';
+import { audit } from './audit.js';
+import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3 } from './backup.js';
+import { mailConfigured, smtpConfigured, sendMail, appUrl } from './mail.js';
+import {
+  FIELDS, describeSettings, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
+} from './settings.js';
+import { JOBS, findJob, listJobs, runJob } from './jobs.js';
+import { changelog, checklistLines, lineKey } from './changelog.js';
+
+export const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
+const STARTED_AT = new Date();
+const HOUR = 3600 * 1000;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const gb = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
+// ───────────────────────── Status and "Needs attention" ─────────────────────────
+
+async function diskSpace() {
+  try {
+    const dir = fs.existsSync(BACKUP_DIR) ? BACKUP_DIR : '/';
+    const s = await fsp.statfs(dir);
+    return { path: dir, freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
+  } catch { return null; }
+}
+
+/** The release checklist with each line's marks: [{ version, date, lines: [{ key, text, person, claude }] }]. */
+export async function checklist() {
+  const versions = checklistLines();
+  const { rows } = await query('SELECT * FROM checklist_marks');
+  const mark = (r) => (r ? { result: r.result, note: r.note, by: r.marked_by, at: r.marked_at } : null);
+  return versions.map((v) => ({
+    ...v,
+    lines: v.lines.map((l) => {
+      const mine = rows.filter((r) => r.version === v.version && r.line_key === l.key);
+      return { ...l, person: mark(mine.find((r) => r.checker === 'person')), claude: mark(mine.find((r) => r.checker === 'claude')) };
+    }),
+  }));
+}
+
+/**
+ * What an admin should look at, most serious first. Each item: { level: 'error'|'warn'|'info', title, detail, page }.
+ * `page` is the app screen that deals with it.
+ */
+export async function needsAttention() {
+  const items = [];
+  const add = (level, title, detail, page) => items.push({ level, title, detail, page });
+
+  if (maintenanceOn()) add('warn', 'Maintenance mode is on', 'Only admins can use the server. Turn it off on Site settings.', 'site-settings');
+  const unreadable = unreadableSecrets();
+  if (unreadable.length) {
+    add('error', "Saved keys can't be read", `${unreadable.join(', ')}: ${keySource()} has changed since they were saved. Enter them again on Site settings.`, 'site-settings');
+  }
+
+  const { rows: [err] } = await query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE last_at > now() - interval '1 day')::int AS recent,
+    max(last_at) AS last FROM error_log WHERE resolved_at IS NULL`);
+  if (err.n) {
+    add(err.recent ? 'error' : 'warn', `${plural(err.n, 'unresolved error')}`,
+      err.recent ? `${err.recent} seen in the last day.` : 'None in the last day. Resolve the ones that are dealt with.', 'errors');
+  }
+
+  const { rows: [b] } = await query(`SELECT
+    (SELECT max(created_at) FROM backups WHERE status='ok') AS last_ok,
+    (SELECT row_to_json(x) FROM (SELECT created_at, error, target FROM backups WHERE status='failed' ORDER BY created_at DESC LIMIT 1) x) AS last_failed`);
+  if (b.last_failed && (!b.last_ok || new Date(b.last_failed.created_at) > b.last_ok)) {
+    add('error', 'The last backup failed', `${b.last_failed.target}: ${b.last_failed.error}`, 'backups');
+  }
+  if (backupSchedule() !== 'off') {
+    if (!b.last_ok) add('warn', 'No backup has been made yet', 'Run one now from Backups.', 'backups');
+    else if (Date.now() - new Date(b.last_ok) > 36 * HOUR) add('warn', 'No backup for over a day', `The last good one was ${new Date(b.last_ok).toISOString().slice(0, 16).replace('T', ' ')} UTC.`, 'backups');
+  }
+
+  for (const job of await listJobs()) {
+    if (job.id !== 'backup' && job.lastRun?.status === 'failed') add('warn', `${job.name} failed`, job.lastRun.result, 'jobs');
+  }
+
+  const disk = await diskSpace();
+  if (disk && disk.totalBytes && (disk.freeBytes < 1024 ** 3 || disk.freeBytes / disk.totalBytes < 0.1)) {
+    add(disk.freeBytes < 256 * 1024 ** 2 ? 'error' : 'warn', 'Disk nearly full', `${gb(disk.freeBytes)} free of ${gb(disk.totalBytes)} where backups are kept.`, 'status');
+  }
+
+  const { rows: [c] } = await query(`SELECT (SELECT count(*)::int FROM change_requests WHERE status='pending') AS requests,
+    (SELECT count(*)::int FROM suggestions WHERE status='new') AS suggestions`);
+  if (c.requests) add('warn', `${plural(c.requests, 'change')} from Claude waiting for approval`, 'Approve or reject them.', 'connector');
+
+  const current = (await checklist()).find((v) => v.version === VERSION);
+  if (current) {
+    const failed = current.lines.filter((l) => l.person?.result === 'fail').length;
+    const unchecked = current.lines.filter((l) => !l.person).length;
+    if (failed) add('warn', `${plural(failed, 'check')} failed for version ${VERSION}`, 'See the release checklist.', 'checklist');
+    if (unchecked) add('info', `${plural(unchecked, 'thing')} to try in version ${VERSION}`, 'Mark each one Pass or Fail on the release checklist.', 'checklist');
+  }
+  if (c.suggestions) add('info', `${plural(c.suggestions, 'suggestion')} from Claude`, 'Read them, then add them to the roadmap or dismiss them.', 'connector');
+
+  const order = { error: 0, warn: 1, info: 2 };
+  return items.sort((x, y) => order[x.level] - order[y.level]);
+}
+
+export async function statusReport() {
+  const { rows: [db] } = await query(`SELECT current_setting('server_version') AS version, pg_database_size(current_database())::bigint AS size,
+    (SELECT count(*)::int FROM users) AS users, (SELECT count(*)::int FROM users WHERE is_active) AS active_users,
+    (SELECT count(*)::int FROM trips WHERE NOT deleted) AS journeys, (SELECT count(*)::int FROM fuel_purchases WHERE NOT deleted) AS fuel,
+    (SELECT count(*)::int FROM receipt_files) AS receipts`);
+  const disk = await diskSpace();
+  return {
+    needsAttention: await needsAttention(),
+    version: VERSION, startedAt: STARTED_AT, uptimeSeconds: Math.round(process.uptime()),
+    server: { node: process.version, platform: `${os.type()} ${os.release()}`, memoryBytes: process.memoryUsage().rss, timeZone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone },
+    database: { version: db.version, sizeBytes: Number(db.size) },
+    disk,
+    counts: { users: db.users, canSignIn: db.active_users, journeys: db.journeys, fuelPurchases: db.fuel, receiptPhotos: db.receipts },
+    backups: { schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep() },
+    configured: { passwordResetEmail: mailConfigured(), s3: s3Configured() },
+    maintenance: maintenanceOn(),
+  };
+}
+
+api.get('/api/admin/status', async (req) => {
+  await authenticateAdmin(req);
+  return statusReport();
+});
+
+/** Just the attention list, for the badge on Settings. */
+api.get('/api/admin/attention', async (req) => {
+  await authenticateAdmin(req);
+  return { items: await needsAttention() };
+});
+
+// ───────────────────────── Site settings ─────────────────────────
+
+api.get('/api/admin/settings', async (req) => {
+  await authenticateAdmin(req);
+  return {
+    fields: describeSettings(),
+    encryptionKey: keySource(),
+    maintenance: { on: maintenanceOn(), message: maintenanceMessage() },
+    email: { configured: smtpConfigured(), passwordReset: mailConfigured(), appUrl: appUrl() },
+    s3: { configured: s3Configured() },
+  };
+});
+
+/** Save some settings: { values: { NAME: value } }. A secret left out is unchanged; null or '' clears a saved value. */
+api.put('/api/admin/settings', async (req) => {
+  const me = await authenticateAdmin(req);
+  const values = req.body?.values;
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new HttpError(400, 'Send the settings to save as values');
+  const changed = await saveSettings(values, me.username);
+  if (changed.length) {
+    // Names only: never the values, which may be passwords or keys.
+    await audit(me, 'settings.change', { target: changed.join(', '), detail: { changed }, ip: req.ip });
+    if (changed.includes('MAINTENANCE_MODE')) {
+      await audit(me, maintenanceOn() ? 'maintenance.on' : 'maintenance.off', { ip: req.ip });
+    }
+  }
+  return { changed, fields: describeSettings() };
+});
+
+api.post('/api/admin/settings/test-email', async (req) => {
+  const me = await authenticateAdmin(req);
+  const to = String(req.body?.to ?? '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'Enter the email address to send the test to');
+  if (!smtpConfigured()) throw new HttpError(400, 'Set the mail server first');
+  try {
+    await sendMail({
+      to, subject: 'Mileage Tracker test email',
+      text: `This is a test from Mileage Tracker${appUrl() ? ` at ${appUrl()}` : ''}, sent by ${me.username}. Email works.`,
+    });
+  } catch (e) {
+    await audit(me, 'settings.test_email', { target: to, detail: { ok: false }, ip: req.ip });
+    throw new HttpError(400, `The mail server didn't accept it: ${e.message}`);
+  }
+  await audit(me, 'settings.test_email', { target: to, detail: { ok: true }, ip: req.ip });
+  return { ok: true, message: `Sent to ${to}` };
+});
+
+api.post('/api/admin/settings/test-s3', async (req) => {
+  const me = await authenticateAdmin(req);
+  try {
+    const message = await testS3();
+    return { ok: true, message };
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, `S3 didn't work: ${e.message}`);
+  } finally {
+    await audit(me, 'settings.test_s3', { ip: req.ip });
+  }
+});
+
+// ───────────────────────── Error log ─────────────────────────
+
+export const errorOut = (e) => ({
+  id: Number(e.id), source: e.source, message: e.message, stack: e.stack, context: e.context, count: e.count,
+  firstAt: e.first_at, lastAt: e.last_at, resolvedAt: e.resolved_at,
+});
+
+api.get('/api/admin/errors', async (req) => {
+  await authenticateAdmin(req);
+  const resolved = req.url.searchParams.get('resolved') === '1';
+  const { rows } = await query(
+    `SELECT * FROM error_log WHERE ($1 AND resolved_at IS NOT NULL) OR (NOT $1 AND resolved_at IS NULL) ORDER BY last_at DESC LIMIT 200`, [resolved]);
+  const { rows: [n] } = await query('SELECT count(*) FILTER (WHERE resolved_at IS NULL)::int AS open, count(*) FILTER (WHERE resolved_at IS NOT NULL)::int AS resolved FROM error_log');
+  return { errors: rows.map(errorOut), counts: n };
+});
+
+for (const [action, resolve] of [['resolve', true], ['reopen', false]]) {
+  api.post(`/api/admin/errors/:id/${action}`, async (req) => {
+    const me = await authenticateAdmin(req);
+    const { rows } = await query(
+      `UPDATE error_log SET resolved_at = ${resolve ? 'now()' : 'NULL'} WHERE id=$1 RETURNING *`, [Number(req.params.id) || 0]);
+    if (!rows[0]) throw new HttpError(404, 'That error is no longer in the log');
+    await audit(me, resolve ? 'error.resolve' : 'error.reopen', { target: rows[0].message.slice(0, 200), ip: req.ip });
+    return { error: errorOut(rows[0]) };
+  });
+}
+
+// ───────────────────────── Scheduled jobs ─────────────────────────
+
+api.get('/api/admin/jobs', async (req) => {
+  await authenticateAdmin(req);
+  return { jobs: await listJobs() };
+});
+
+api.post('/api/admin/jobs/:id/run', async (req) => {
+  const me = await authenticateAdmin(req);
+  const job = findJob(req.params.id);
+  const run = await runJob(job, me.username);
+  await audit(me, 'job.run', { target: job.name, detail: { status: run.status, result: run.result }, ip: req.ip });
+  return { run };
+});
+
+// ───────────────────────── Release checklist ─────────────────────────
+
+api.get('/api/admin/checklist', async (req) => {
+  await authenticateAdmin(req);
+  return { current: VERSION, versions: await checklist() };
+});
+
+/** Record Pass or Fail for a line, by a person ('person') or Claude ('claude'). result null clears it. */
+export async function markLine({ version, line, result, note = '', checker, by }) {
+  const v = checklistLines().find((x) => x.version === String(version));
+  if (!v) throw new HttpError(404, `Version ${version} has no "Try it" lines`);
+  let found;
+  if (Number.isInteger(line)) found = v.lines[line - 1];
+  else found = v.lines.find((l) => l.key === line || l.text === String(line ?? '').trim());
+  if (!found) throw new HttpError(404, `That line isn't in the "Try it" list for ${version}`);
+  if (result === null) {
+    await query('DELETE FROM checklist_marks WHERE version=$1 AND line_key=$2 AND checker=$3', [v.version, found.key, checker]);
+    return { version: v.version, key: found.key, text: found.text, result: null };
+  }
+  if (!['pass', 'fail'].includes(result)) throw new HttpError(400, 'result must be pass or fail');
+  await query(
+    `INSERT INTO checklist_marks (version, line_key, checker, line, result, note, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (version, line_key, checker) DO UPDATE SET result=EXCLUDED.result, note=EXCLUDED.note, marked_by=EXCLUDED.marked_by, marked_at=now(), line=EXCLUDED.line`,
+    [v.version, found.key, checker, found.text, result, String(note ?? '').trim().slice(0, 1000), by]);
+  return { version: v.version, key: found.key, text: found.text, result };
+}
+
+api.put('/api/admin/checklist', async (req) => {
+  const me = await authenticateAdmin(req);
+  const b = req.body;
+  const out = await markLine({ version: b.version, line: b.key, result: b.result ?? null, note: b.note, checker: 'person', by: me.username });
+  await audit(me, 'checklist.mark', { target: `${out.version}: ${out.text.slice(0, 150)}`, detail: { result: out.result }, ip: req.ip });
+  return out;
+});
+
+// ───────────────────────── Changelog (everyone) ─────────────────────────
+
+api.get('/api/changelog', async (req) => {
+  await authenticate(req);
+  // "Try it" lines are the admins' checklist, not news.
+  return {
+    current: VERSION,
+    versions: changelog().map((v) => ({ ...v, sections: v.sections.filter((s) => !/^try it$/i.test(s.title)) })).filter((v) => v.sections.length),
+  };
+});
+
+export { JOBS, lineKey, FIELDS };

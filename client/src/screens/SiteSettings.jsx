@@ -19,7 +19,7 @@ const FIELD = {
   S3_BUCKET: { label: 'Bucket' },
   S3_REGION: { label: 'Region', hint: 'e.g. eu-west-2' },
   S3_ENDPOINT: { label: 'Endpoint', hint: 'Only for Backblaze B2, Cloudflare R2, MinIO and others. Leave empty for Amazon S3.', type: 'url' },
-  S3_PREFIX: { label: 'Folder in the bucket', hint: 'Default mileage-tracker/' },
+  S3_PREFIX: { label: 'Folder in the bucket', hint: 'Default mileage-tracker/. The / at the end is added if you leave it off' },
   S3_FORCE_PATH_STYLE: { label: 'Address style', choices: [['', 'Default'], ['false', 'Virtual-hosted (Amazon S3)'], ['true', 'Path style (MinIO and some others)']] },
   S3_SSE: { label: 'Server-side encryption', choices: [['', 'None'], ['AES256', 'AES256'], ['aws:kms', 'aws:kms']] },
   AWS_ACCESS_KEY_ID: { label: 'Access key ID' },

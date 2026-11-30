@@ -51,6 +51,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- "Folder in the bucket" for S3 always ends in `/`. Typed without it (say
+  `mileage-tracker`), backups were saved at the top of the bucket with the
+  folder name stuck to the front of the file name. The Backups screen now
+  shows where each S3 backup was saved.
 - The Proxmox script no longer copies the S3 bucket and keys, site address or
   maintenance mode saved on Site settings, clears the copied backup history,
   and carries `SETTINGS_KEY` over so saved email passwords still work.

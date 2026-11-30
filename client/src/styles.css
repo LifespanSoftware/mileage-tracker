@@ -390,3 +390,5 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .devices li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
 .devices .btn { white-space: nowrap; flex: none; }
 .devices li:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.b-location { overflow-wrap: anywhere; }

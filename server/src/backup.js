@@ -81,7 +81,12 @@ export async function testS3() {
   await c.send(new m.DeleteObjectCommand({ Bucket: bucket(), Key }));
   return `Listed, wrote and deleted a test file in s3://${bucket()}/${s3Prefix()}`;
 }
-const s3Prefix = () => (setting('S3_PREFIX') ?? 'mileage-tracker/').replace(/^\/+/, '');
+// "Folder in the bucket". It always ends in / so "backups" and "backups/" are the same folder (before 1.2.3,
+// "backups" put files at the top of the bucket named "backupsmileage-…"). Empty means the top of the bucket.
+const s3Prefix = () => {
+  const p = String(setting('S3_PREFIX') ?? 'mileage-tracker/').trim().replace(/^\/+/, '');
+  return p && !p.endsWith('/') ? `${p}/` : p;
+};
 
 function run(cmd, args) {
   return new Promise((resolve, reject) => {

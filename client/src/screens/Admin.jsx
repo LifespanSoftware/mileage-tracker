@@ -311,6 +311,7 @@ export function BackupsScreen({ back }) {
                   <p className="muted small">
                     {b.status === 'restored' ? `Restored from ${b.filename}` : `${targetName[b.target] || b.target}${b.sizeBytes ? `, ${size(b.sizeBytes)}` : ''}, by ${b.createdBy}`}
                   </p>
+                  {b.status === 'ok' && b.target === 's3' && <p className="muted small b-location">{b.location}</p>}
                   {b.status === 'failed' && <p className="warn-text small">{b.error}</p>}
                 </div>
                 <div className="b-actions">

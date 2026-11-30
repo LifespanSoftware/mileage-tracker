@@ -1,0 +1,190 @@
+// Settings → Site settings (admins): the site address, email with a test, where backups go with an S3 test,
+// and maintenance mode. Values saved here win over the server's environment variables; passwords and keys
+// are stored encrypted and never shown again.
+import { useState } from 'react';
+import { api } from '../api.js';
+import { Field, useToast } from '../ui.jsx';
+import { errText, useLoad } from './Admin.jsx';
+
+const FIELD = {
+  APP_URL: { label: 'Site address', hint: 'The address people open, e.g. https://mileage.example.com. Used in emails and by the Claude connector.', type: 'url' },
+  SMTP_HOST: { label: 'Mail server', hint: 'e.g. smtp.example.com' },
+  SMTP_PORT: { label: 'Port', hint: 'Usually 587, or 465', inputMode: 'numeric' },
+  SMTP_SECURE: { label: 'Encryption', choices: [['', 'Automatic (by port)'], ['true', 'TLS from the start (port 465)'], ['false', 'STARTTLS (port 587)']] },
+  SMTP_USER: { label: 'User name' },
+  SMTP_PASS: { label: 'Password' },
+  SMTP_FROM: { label: 'From', hint: 'e.g. Mileage Tracker <mileage@example.com>' },
+  BACKUP_TARGET: { label: 'Back up to', choices: [['', 'Default'], ['local', 'Server folder'], ['s3', 'S3 bucket'], ['both', 'Server folder and S3 bucket']] },
+  BACKUP_TIME: { label: 'Daily backup time', hint: 'Like 02:00, in the server\'s time zone, or off' },
+  S3_BUCKET: { label: 'Bucket' },
+  S3_REGION: { label: 'Region', hint: 'e.g. eu-west-2' },
+  S3_ENDPOINT: { label: 'Endpoint', hint: 'Only for Backblaze B2, Cloudflare R2, MinIO and others. Leave empty for Amazon S3.', type: 'url' },
+  S3_PREFIX: { label: 'Folder in the bucket', hint: 'Default mileage-tracker/' },
+  S3_FORCE_PATH_STYLE: { label: 'Address style', choices: [['', 'Default'], ['false', 'Virtual-hosted (Amazon S3)'], ['true', 'Path style (MinIO and some others)']] },
+  S3_SSE: { label: 'Server-side encryption', choices: [['', 'None'], ['AES256', 'AES256'], ['aws:kms', 'aws:kms']] },
+  AWS_ACCESS_KEY_ID: { label: 'Access key ID' },
+  AWS_SECRET_ACCESS_KEY: { label: 'Secret access key' },
+};
+
+const SOURCE = { app: 'Saved here', environment: 'From the server\'s environment', unreadable: "Saved, but can't be read: enter it again" };
+
+/** One section of settings, saved together. */
+function SettingsForm({ title, intro, names, data, onSaved, children }) {
+  const toast = useToast();
+  const byName = Object.fromEntries(data.fields.map((f) => [f.name, f]));
+  const [values, setValues] = useState(() => Object.fromEntries(names.map((n) => [n, byName[n].secret ? '' : byName[n].value])));
+  const [busy, setBusy] = useState(false);
+  const set = (n) => (e) => setValues({ ...values, [n]: e.target.value });
+
+  async function save(e, clear) {
+    e?.preventDefault();
+    const out = {};
+    for (const n of names) {
+      const f = byName[n];
+      if (clear === n) out[n] = null;
+      else if (f.secret) { if (values[n]) out[n] = values[n]; }
+      else if (values[n] !== f.value) out[n] = values[n] === '' ? null : values[n];
+    }
+    if (!Object.keys(out).length) return toast('Nothing has changed');
+    setBusy(true);
+    try {
+      const r = await api('PUT', '/admin/settings', { values: out });
+      toast(r.changed.length ? 'Saved' : 'Nothing has changed');
+      onSaved();
+    } catch (err) { toast(errText(err), 'error'); } finally { setBusy(false); }
+  }
+
+  return (
+    <form className="panel" onSubmit={save} noValidate>
+      <h2 className="panel-title">{title}</h2>
+      {intro && <p className="muted small">{intro}</p>}
+      <div className="settings-grid">
+        {names.map((n) => {
+          const f = byName[n];
+          const meta = FIELD[n];
+          const source = f.source ? SOURCE[f.source] : null;
+          const hint = [meta.hint, source].filter(Boolean).map((t) => t.replace(/\.$/, '')).join('. ');
+          return (
+            <Field key={n} label={meta.label} hint={hint || null}>
+              {(id) => (
+                <div className="setting-input">
+                  {meta.choices ? (
+                    <select id={id} value={values[n]} onChange={set(n)}>
+                      {meta.choices.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  ) : (
+                    <input id={id} type={f.secret ? 'password' : meta.type || 'text'} inputMode={meta.inputMode} value={values[n]} onChange={set(n)}
+                      autoComplete={f.secret ? 'new-password' : 'off'} autoCapitalize="none" spellCheck={false}
+                      placeholder={f.secret && f.set ? 'Saved. Type a new one to replace it' : ''} />
+                  )}
+                  {f.source === 'app' && (
+                    <button type="button" className="btn btn-quiet btn-small" disabled={busy} title="Remove the value saved here; the server's environment variable (if any) is used instead"
+                      onClick={() => save(null, n)}>Clear</button>
+                  )}
+                </div>
+              )}
+            </Field>
+          );
+        })}
+      </div>
+      <div className="btn-row wrap">
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : `Save ${title.toLowerCase()}`}</button>
+        {children}
+      </div>
+    </form>
+  );
+}
+
+function TestEmail({ me, configured }) {
+  const toast = useToast();
+  const [to, setTo] = useState(/@/.test(me.username) ? me.username : '');
+  const [busy, setBusy] = useState(false);
+  async function send() {
+    setBusy(true);
+    try { toast((await api('POST', '/admin/settings/test-email', { to })).message); } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <div className="test-row">
+      <input aria-label="Send a test email to" type="email" placeholder="Send a test to…" value={to} onChange={(e) => setTo(e.target.value)} />
+      <button type="button" className="btn btn-quiet" disabled={busy || !configured || !to} onClick={send}>{busy ? 'Sending…' : 'Send test email'}</button>
+    </div>
+  );
+}
+
+function TestS3({ configured }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function test() {
+    setBusy(true);
+    try { toast((await api('POST', '/admin/settings/test-s3')).message); } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  return <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test S3'}</button>;
+}
+
+function Maintenance({ data, onSaved }) {
+  const toast = useToast();
+  const [on, setOn] = useState(data.maintenance.on);
+  const saved = data.fields.find((f) => f.name === 'MAINTENANCE_MESSAGE').value;
+  const [message, setMessage] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  async function save(e) {
+    e.preventDefault();
+    if (on && !data.maintenance.on && !confirm('Turn on maintenance mode? Everyone but admins is cut off from the server until you turn it off. The app keeps working on their devices.')) return;
+    setBusy(true);
+    try {
+      await api('PUT', '/admin/settings', { values: { MAINTENANCE_MODE: on ? 'true' : 'false', MAINTENANCE_MESSAGE: message.trim() || null } });
+      toast(on ? 'Maintenance mode is on' : 'Maintenance mode is off');
+      window.dispatchEvent(new Event('mt-site-settings'));
+      onSaved();
+    } catch (err) { toast(errText(err), 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <form className="panel" onSubmit={save}>
+      <h2 className="panel-title">Maintenance mode {data.maintenance.on && <span className="tag tag-off">On</span>}</h2>
+      <p className="muted small">While it's on, only admins can sign in and sync. Everyone else sees the message below; the app keeps working on their devices and syncs when you turn it off.</p>
+      <label className="check mt-s">
+        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> Maintenance mode on
+      </label>
+      <Field label="Message" hint="Leave empty for the standard one.">
+        {(id) => <input id={id} value={message} maxLength={300} placeholder={data.maintenance.message} onChange={(e) => setMessage(e.target.value)} />}
+      </Field>
+      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save maintenance mode'}</button>
+    </form>
+  );
+}
+
+export function SiteSettingsScreen({ me, back }) {
+  const { data, error, reload } = useLoad('/admin/settings');
+  // Forms keep what was typed; after a save they start again from what the server now has.
+  const [round, setRound] = useState(0);
+  const saved = () => { reload(); setRound((n) => n + 1); };
+  return (
+    <div className="screen">
+      <header className="screen-head">
+        <button type="button" className="back" onClick={back}>Settings</button>
+        <h1>Site settings</h1>
+      </header>
+      <p className="lede">
+        Saved here, a setting replaces the server's environment variable of the same name, with no restart. Passwords and keys are
+        stored encrypted with the server's {data?.encryptionKey || 'JWT_SECRET'} and never shown again. Clear puts the environment's value back.
+      </p>
+      {error && <p className="notice notice-warn">{error}</p>}
+      {!data && !error && <p className="muted">Loading…</p>}
+      {data && (
+        <div key={`${round}-${JSON.stringify(data.fields)}`}>
+          <SettingsForm title="Site address" names={['APP_URL']} data={data} onSaved={saved} />
+          <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM']} data={data} onSaved={saved}
+            intro={`For "Forgot your password?" emails. ${data.email.passwordReset ? 'Working: the sign-in screen offers it.' : data.email.configured ? 'Set the site address too, so emails can link back.' : 'Off until a mail server is set.'}`}>
+            <TestEmail me={me} configured={data.email.configured} />
+          </SettingsForm>
+          <SettingsForm title="Backups" names={['BACKUP_TARGET', 'BACKUP_TIME', 'S3_BUCKET', 'S3_REGION', 'S3_ENDPOINT', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE', 'S3_SSE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']}
+            data={data} onSaved={saved}
+            intro="Where backups go and when. The S3 settings are for any S3-compatible storage: Amazon S3, Backblaze B2, Cloudflare R2, MinIO and others. Save, then test.">
+            <TestS3 configured={data.s3.configured} />
+          </SettingsForm>
+          <Maintenance data={data} onSaved={saved} />
+        </div>
+      )}
+    </div>
+  );
+}

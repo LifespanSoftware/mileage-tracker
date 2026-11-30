@@ -5,6 +5,7 @@ import { api, session, OfflineError } from '../api.js';
 import { Field, Sheet, useToast } from '../ui.jsx';
 import { uuid } from '../util.js';
 import { TwoStepPanel } from '../TwoStep.jsx';
+import { DevicesPanel } from '../Devices.jsx';
 
 export function useSyncStatus() {
   const [s, setS] = useState(syncStatus());
@@ -138,6 +139,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
 
   const statusText =
     status.state === 'syncing' ? 'Syncing…'
+    : status.state === 'maintenance' ? `${status.error}${pending ? ` ${pending} changes saved on this phone.` : ''}`
     : status.state === 'offline' ? `Offline. ${pending ? `${pending} changes saved on this phone.` : 'Everything is saved on this phone.'}`
     : status.state === 'error' ? `Sync problem: ${status.error}`
     : pending ? `${pending} changes waiting to sync` : 'Everything is synced';
@@ -183,6 +185,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
       </section>
 
       <TwoStepPanel user={user} onUser={onUser} />
+      <DevicesPanel onUser={onUser} />
 
       {user.isAdmin && (
         <section className="panel">
@@ -192,6 +195,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
               <span>Status {attention > 0 && <span className="count-badge" aria-label={`${attention} need attention`}>{attention}</span>}</span>
               <span className="muted">{attention > 0 ? `${attention} ${attention === 1 ? 'thing needs' : 'things need'} attention` : attention === 0 ? 'Nothing needs attention' : 'What needs attention, version, disk and database'}</span>
             </button>
+            <button type="button" onClick={() => go('site-settings')}><span>Site settings</span><span className="muted">Site address, email, backup storage and maintenance mode</span></button>
             <button type="button" onClick={() => go('errors')}><span>Error log</span><span className="muted">Problems on the server and in the app, to resolve</span></button>
             <button type="button" onClick={() => go('jobs')}><span>Scheduled jobs</span><span className="muted">The daily backup and tidy-ups, with Run now</span></button>
             <button type="button" onClick={() => go('checklist')}><span>Release checklist</span><span className="muted">Try each release's changes and mark them Pass or Fail</span></button>

@@ -1,5 +1,6 @@
-// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device, admin screens,
-// two-step sign-in, password reset by email, backups, the activity log and the Claude connector.
+// Drives the real app in a browser: sign in, vehicles, journeys, receipt scan, report exports, CSV import, search and Ctrl+S, second device,
+// two-step sign-in, password reset by email, backups, the activity log, the Claude connector, the admin screens, site settings,
+// maintenance mode and signed-in devices.
 // Needs a server on an EMPTY database with ADMIN_PASSWORD, APP_URL, SMTP_HOST=127.0.0.1 and SMTP_PORT set
 // and ADMIN_USERNAME unset (run.mjs does this):
 //   BASE=http://localhost:3000 ADMIN_PASSWORD=... SMTP_PORT=... node e2e/app.test.mjs
@@ -30,8 +31,9 @@ async function newDevice() {
   page.setDefaultTimeout(15000);
   pages.push(page);
   // Anything the browser refuses (e.g. under the Content-Security-Policy) or the app throws fails the run.
-  // (A refused request is logged by the browser too; wrong passwords and codes are part of the test.)
-  page.on('console', (m) => { if (m.type() === 'error' && !/the server responded with a status of 40[01] /.test(m.text())) problems.push(m.text()); });
+  // (A refused request is logged by the browser too; wrong passwords and codes, and signing in during
+  // maintenance mode (503), are part of the test.)
+  page.on('console', (m) => { if (m.type() === 'error' && !/the server responded with a status of (40[01]|503) /.test(m.text())) problems.push(m.text()); });
   page.on('pageerror', (e) => problems.push(e.message));
   // Nothing may be fetched from another origin.
   await context.route((url) => url.origin !== new URL(BASE).origin, (route) => { problems.push(`external request: ${route.request().url()}`); route.abort(); });
@@ -501,6 +503,71 @@ try {
   await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
   assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
   step('admin screens: status, error log, scheduled jobs, release checklist, what\'s new');
+
+  // ── Site settings: a test email, a setting saved with Ctrl+S, maintenance mode ──
+  await tablet.locator('.back').click();
+  await tablet.getByRole('button', { name: /^Site settings/ }).click();
+  const emailForm = tablet.locator('form').filter({ has: tablet.getByRole('heading', { name: 'Email', exact: true }) });
+  await emailForm.getByText("From the server's environment").first().waitFor();
+  const testMail = mail.next();
+  await emailForm.getByLabel('Send a test email to').fill('boss@example.com');
+  await emailForm.getByRole('button', { name: 'Send test email' }).click();
+  assert.match((await testMail).text, /Email works/);
+  await tablet.getByText('Sent to boss@example.com').waitFor();
+  await emailForm.getByLabel('From', { exact: true }).fill('Mileage <mileage@example.com>');
+  await tablet.keyboard.press('Control+s');
+  await emailForm.getByText('Saved here').waitFor();
+
+  const adminToken = await tablet.evaluate(() => localStorage.getItem('mt.token'));
+  const created = await fetch(`${BASE}/api/users`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ username: 'driver@example.com', password: 'given-pass-1' }),
+  });
+  assert.ok(created.ok, `creating a user: ${created.status}`);
+  const maintenanceForm = tablet.locator('form').filter({ has: tablet.getByRole('heading', { name: /^Maintenance mode/ }) });
+  await maintenanceForm.getByLabel('Maintenance mode on').check();
+  await maintenanceForm.getByLabel('Message').fill('Back at six.');
+  tablet.once('dialog', (d) => d.accept());
+  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor();
+  const driver = await newDevice();
+  await driver.goto(BASE);
+  await driver.getByText('Back at six. Administrators can still sign in.').waitFor();
+  await driver.getByLabel('Email or username').fill('driver@example.com');
+  await driver.getByLabel('Password').fill('given-pass-1');
+  await driver.getByRole('button', { name: 'Sign in' }).click();
+  await driver.getByRole('alert').filter({ hasText: 'Back at six.' }).waitFor();
+  await maintenanceForm.getByLabel('Maintenance mode on').uncheck();
+  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor({ state: 'detached' });
+  step('site settings: test email, a setting saved, maintenance mode on and off');
+
+  // ── Signed-in devices: sign out the others ──
+  await driver.getByRole('button', { name: 'Sign in' }).click();
+  await driver.getByLabel('Password you were given').fill('given-pass-1');
+  await driver.getByLabel('New password', { exact: true }).fill('driver-own-pass');
+  await driver.getByLabel('New password again').fill('driver-own-pass');
+  await driver.getByRole('button', { name: 'Save password' }).click();
+  await driver.getByRole('navigation', { name: 'Main' }).waitFor();
+  const driver2 = await newDevice();
+  await driver2.goto(BASE);
+  await driver2.getByLabel('Email or username').fill('driver@example.com');
+  await driver2.getByLabel('Password').fill('driver-own-pass');
+  await driver2.getByRole('button', { name: 'Sign in' }).click();
+  await driver2.getByRole('navigation', { name: 'Main' }).waitFor();
+  await tab(driver, 'Settings');
+  const devices = driver.locator('section').filter({ has: driver.getByRole('heading', { name: 'Signed-in devices' }) });
+  await devices.getByText('This device').waitFor();
+  await assertCount(devices.locator('li'), 2);
+  driver.once('dialog', (d) => d.accept());
+  await devices.getByRole('button', { name: 'Sign out all other devices' }).click();
+  await devices.getByText("You're not signed in anywhere else.").waitFor();
+  await tab(driver2, 'Settings');
+  await driver2.getByText('Your session ended').waitFor();
+  await tab(driver, 'Journeys');
+  await tab(driver, 'Settings');
+  await devices.getByText('This device').waitFor(); // still signed in here
+  step('signed-in devices listed, and the others signed out');
 
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');

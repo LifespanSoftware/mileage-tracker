@@ -1,5 +1,5 @@
 // Two-way sync between this device's store and the server. Safe to call as often as you like.
-import { api, uploadFile, ApiError, OfflineError } from './api.js';
+import { api, uploadFile, ApiError, OfflineError, MaintenanceError } from './api.js';
 import { store } from './store.js';
 
 const BATCH = 500;
@@ -127,7 +127,7 @@ export async function sync() {
       } while (again);
       setStatus({ state: 'idle', lastSync: new Date().toISOString(), error: null });
     } catch (e) {
-      setStatus({ state: e instanceof OfflineError ? 'offline' : 'error', error: e.message });
+      setStatus({ state: e instanceof OfflineError ? 'offline' : e instanceof MaintenanceError ? 'maintenance' : 'error', error: e.message });
     } finally {
       running = null;
     }

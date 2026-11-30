@@ -36,13 +36,27 @@ and this project follows [Semantic Versioning](https://semver.org/).
   Claude connector reads them with `checklist` and records its own checks
   with `save_check`, shown beside the person's mark without replacing it.
 
+- Site settings (Settings, Site settings) for admins: the site address,
+  email with Send test email, where and when backups go and the S3 settings
+  with Test S3, and maintenance mode. Saved values replace the environment
+  variables of the same name without a restart; Clear goes back to them.
+  Passwords and keys are stored encrypted (AES-256-GCM, keyed by the new
+  optional `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again.
+- Maintenance mode: only admins can sign in and use the server, everyone else
+  sees the message you write. The app keeps working on their devices and
+  syncs once it's off.
+- Signed-in devices (Settings, Signed-in devices): where you're signed in,
+  with Sign out for one device or all the others. Sign out now ends the
+  session on the server too.
+
 ### Changed
 
 - Downloading or restoring a backup whose file has gone (from the backup
   folder or the S3 bucket) now says so plainly instead of showing the storage
   service's "Access Denied.", and is no longer logged as a server error.
-- Job runs and checklist marks are kept as they are when a backup is
-  restored, like the backup history and activity log.
+- Job runs, checklist marks, site settings and signed-in devices are kept as
+  they are when a backup is restored, like the backup history and activity
+  log.
 
 ### Try it
 
@@ -58,6 +72,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
   with its result and time.
 - Tap the version number at the bottom of Settings: What's new lists this
   release.
+- On Site settings, press Send test email: the email arrives.
+- Turn on maintenance mode with a message: a yellow bar reminds you it's on,
+  and someone who isn't an admin sees the message when signing in. Turn it
+  off again.
+- Sign in on a second device, then under Settings, Signed-in devices, press
+  Sign out all other devices: the other device has to sign in again.
 
 ## [1.2.2] - 2026-11-29
 

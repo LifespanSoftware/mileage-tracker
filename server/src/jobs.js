@@ -4,6 +4,8 @@ import { query } from './db.js';
 import { HttpError } from './http.js';
 import { logError } from './errors.js';
 import { runBackup, backupSchedule, nextBackupAt, warnAboutBackupTime, exclusive } from './backup.js';
+import { onSettingsChange } from './settings.js';
+import { SESSION_DAYS } from './auth.js';
 
 const DAY = 24 * 3600 * 1000;
 const KEEP_RUNS = 50;
@@ -42,7 +44,7 @@ export const JOBS = [
   {
     id: 'security-tidy',
     name: 'Tidy old sign-in records',
-    describe: 'Deletes expired reset links, finished attempt limits, old Claude connector sign-ins, errors not seen for 90 days and activity older than two years.',
+    describe: 'Deletes expired reset links, finished attempt limits, signed-out devices, old Claude connector sign-ins, errors not seen for 90 days and activity older than two years.',
     schedule: () => 'daily',
     nextAfter: (now) => new Date(now.getTime() + DAY),
     async run() {
@@ -54,9 +56,14 @@ export const JOBS = [
              e AS (DELETE FROM oauth_clients cl WHERE cl.created_at < now() - interval '1 day'
                      AND NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.client_id = cl.id) RETURNING 1),
              f AS (DELETE FROM error_log WHERE last_at < now() - interval '90 days' RETURNING 1),
-             g AS (DELETE FROM audit_log WHERE at < now() - interval '2 years' RETURNING 1)
+             g AS (DELETE FROM audit_log WHERE at < now() - interval '2 years' RETURNING 1),
+             h AS (DELETE FROM sessions s WHERE s.last_seen_at < now() - make_interval(days => $1)
+                     OR s.revoked_at < now() - interval '1 day'
+                     OR s.token_version < (SELECT u.token_version FROM users u WHERE u.id = s.user_id)
+                     OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id) RETURNING 1)
         SELECT (SELECT count(*) FROM a) + (SELECT count(*) FROM b) + (SELECT count(*) FROM c) + (SELECT count(*) FROM d)
-             + (SELECT count(*) FROM e) AS sign_in, (SELECT count(*) FROM f)::int AS errors, (SELECT count(*) FROM g)::int AS activity`);
+             + (SELECT count(*) FROM e) + (SELECT count(*) FROM h) AS sign_in,
+             (SELECT count(*) FROM f)::int AS errors, (SELECT count(*) FROM g)::int AS activity`, [SESSION_DAYS]);
       const parts = [];
       if (Number(r.sign_in)) parts.push(plural(Number(r.sign_in), 'expired sign-in record'));
       if (r.errors) parts.push(plural(r.errors, 'old error'));
@@ -117,11 +124,16 @@ function plan(job) {
   }, Math.max(1000, at - Date.now())));
 }
 
+// A new backup time on Site settings takes effect straight away.
+let started = false;
+onSettingsChange(() => { if (started) plan(findJob('backup')); });
+
 /** Start the schedule. The tidy-ups also run once now; the backup waits for its time of day. */
 export async function startJobs() {
   // Runs cut short by a restart never finished.
   await query("UPDATE job_runs SET status='failed', finished_at=now(), result='The server stopped while this was running' WHERE status='running'");
   warnAboutBackupTime();
+  started = true;
   for (const job of JOBS) {
     if (job.id !== 'backup') runJob(job, 'start').catch(() => {});
     plan(job);

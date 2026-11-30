@@ -16,6 +16,7 @@ import { UsersScreen, BackupsScreen, ActivityScreen } from './screens/Admin.jsx'
 import { ConnectorScreen } from './screens/Connector.jsx';
 import { StatusScreen, ErrorLogScreen, JobsScreen, ChecklistScreen } from './screens/Status.jsx';
 import { ChangelogScreen } from './screens/Changelog.jsx';
+import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
 
 const TABS = [
   { id: 'log', label: 'Log', icon: 'log' },
@@ -27,7 +28,7 @@ const TABS = [
 ];
 const SUBPAGES = {
   users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more',
-  status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more',
+  status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more', 'site-settings': 'more',
 };
 // Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
 const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog'];
@@ -76,6 +77,8 @@ export function App() {
   async function signOut(pending) {
     if (pending && !confirm(`${pending} changes haven't synced yet. They stay on this phone and will sync next time you sign in. Sign out?`)) return;
     stopAutoSync();
+    // End this device's session on the server too (if it can be reached; the token is forgotten either way).
+    await api('POST', '/auth/logout').catch(() => {});
     store.close();
     session.clear();
     setReady(false);
@@ -122,6 +125,16 @@ function Shell({ user, setUser, signOut }) {
   const route = rawRoute.split("?")[0];
   const { meta, pending } = useStore();
   const status = useSyncStatus();
+  // Admins still use the server in maintenance mode, so remind them it's on.
+  const [maintenance, setMaintenance] = useState(null);
+  useEffect(() => {
+    if (!user.isAdmin) return undefined;
+    const check = () => api('GET', '/auth/options').then((o) => setMaintenance(o?.maintenance || null), () => {});
+    check();
+    // Site settings says when it has changed maintenance mode.
+    window.addEventListener('mt-site-settings', check);
+    return () => window.removeEventListener('mt-site-settings', check);
+  }, [user.isAdmin, rawRoute]);
   const claimStartDay = meta.claimStartDay || 1;
   const tab = SUBPAGES[route] || (TABS.some((t) => t.id === route) ? route : 'log');
   const page = FOR_EVERYONE.includes(route) || (SUBPAGES[route] && user.isAdmin) ? route : tab;
@@ -129,6 +142,9 @@ function Shell({ user, setUser, signOut }) {
   return (
     <div className="app">
       <KeyboardShortcuts />
+      {maintenance && (
+        <a className="syncbar syncbar-maintenance" href="#site-settings">Maintenance mode is on: only admins can use the server. Turn it off on Site settings.</a>
+      )}
       <SyncBar status={status} pending={pending} />
       <main id="main">
         <CutoffReminders />
@@ -149,6 +165,7 @@ function Shell({ user, setUser, signOut }) {
         {page === 'jobs' && <JobsScreen back={() => go('more')} />}
         {page === 'checklist' && <ChecklistScreen back={() => go('more')} />}
         {page === 'changelog' && <ChangelogScreen back={() => go('more')} />}
+        {page === 'site-settings' && <SiteSettingsScreen me={user} back={() => go('more')} />}
       </main>
       <nav className="tabbar" aria-label="Main">
         {TABS.map((t) => (
@@ -165,7 +182,8 @@ function Shell({ user, setUser, signOut }) {
 function SyncBar({ status, pending }) {
   let text = null;
   let kind = '';
-  if (status.state === 'offline') { text = pending ? `Offline. ${pending} saved on this phone.` : 'Offline. Changes will save on this phone.'; kind = 'offline'; }
+  if (status.state === 'maintenance') { text = `${status.error} ${pending ? `${pending} saved on this phone.` : ''}`.trim(); kind = 'offline'; }
+  else if (status.state === 'offline') { text = pending ? `Offline. ${pending} saved on this phone.` : 'Offline. Changes will save on this phone.'; kind = 'offline'; }
   else if (status.state === 'error') { text = `Sync problem: ${status.error}`; kind = 'error'; }
   else if (pending && status.state !== 'syncing') { text = `${pending} waiting to sync`; kind = 'pending'; }
   if (!text) return null;
@@ -182,8 +200,11 @@ function Login({ onLogin, expiredFor }) {
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState(null);
   const [canReset, setCanReset] = useState(false);
+  const [maintenance, setMaintenance] = useState(null);
   const [forgot, setForgot] = useState(false);
-  useEffect(() => { api('GET', '/auth/options').then((o) => setCanReset(!!o?.passwordReset), () => {}); }, []);
+  useEffect(() => {
+    api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setMaintenance(o?.maintenance || null); }, () => {});
+  }, []);
 
   async function submit(e) {
     e.preventDefault();
@@ -221,6 +242,7 @@ function Login({ onLogin, expiredFor }) {
       </div>
       <h1>Mileage</h1>
       <p className="muted">Sign in with the details your administrator gave you.</p>
+      {maintenance && <p className="notice notice-warn" role="status">{maintenance} Administrators can still sign in.</p>}
       {expiredFor && <p className="notice">Your session ended. Sign in again to keep syncing. Nothing on this phone has been lost.</p>}
       <form onSubmit={submit} noValidate>
         <Field label="Email or username">

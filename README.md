@@ -180,6 +180,8 @@ Settings → Administration has, besides Users, Backups, the Activity log and th
 - **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and the release checklist. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
 - **Error log.** Each error with how often it happened, first and last seen, what was happening (page, person, version, device) and the stack. Resolve it once it's dealt with; it comes back by itself if it happens again.
 - **Scheduled jobs.** The daily backup (at `BACKUP_TIME`) and the daily tidy-ups of unused receipt photos and expired sign-in records, with the next run, the last result, earlier runs and Run now. The tidy-ups also run when the server starts.
+- **Site settings.** The site address, email (with Send test email), where and when backups go and the S3 settings (with Test S3), and maintenance mode. A value saved here replaces the environment variable of the same name straight away, with no restart; Clear puts the environment's value back. Passwords and keys are stored encrypted (AES-256-GCM, with a key from `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again. If that key changes, saved secrets can't be read: the Status page says so and they need entering again. Site settings are kept as they are when a backup is restored.
+- **Maintenance mode** (on Site settings). Only admins can sign in and use the server; everyone else sees your message on the sign-in screen and in the app's sync bar. The app keeps working on their devices and syncs when you turn it off. `/api/health` still answers, with `"maintenance": true`. Admins see a reminder bar while it's on.
 - **Release checklist.** The `### Try it` lines under each version in `CHANGELOG.md`. Try each one after an update and mark it Pass or Fail, with a note. Press the mark again to clear it.
 
 Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
@@ -191,6 +193,7 @@ Everyone can open **What's new** from the version number at the bottom of Settin
 - **Add a person:** Settings → Users → Add user, then give them their username and password.
 - **Forgotten password:** with `SMTP_HOST` and `APP_URL` set, the sign-in screen shows "Forgot your password?", which emails a link that works once for an hour. It only works for accounts whose username is an email address; for anyone else, set a new password in Settings → Users.
 - **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".
+- **Signed-in devices:** each person sees where they're signed in under Settings → Signed-in devices, and can sign out one device or all the others. Sign out on a device ends its session on the server too.
 - **Who did what:** Settings → Activity log lists account and backup changes with who made them, when and from which address. It is kept for two years and survives a restore.
 - **Someone left:** untick "Can sign in" to keep their records, or delete the user to remove their journeys and rates too.
 
@@ -244,6 +247,7 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
   src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
   src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
+  src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode
   src/schema.sql   Tables; applied automatically at start
 client/            React PWA built with esbuild
   src/store.js     IndexedDB offline store

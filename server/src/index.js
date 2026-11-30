@@ -7,6 +7,8 @@ import { HttpError, readJson, readRaw, sendJson, serveStatic } from './http.js';
 import { hashPassword } from './auth.js';
 import { api, MAX_FILE_BYTES } from './api.js';
 import { startJobs } from './jobs.js';
+import { loadSettings, maintenanceOn, maintenanceMessage } from './settings.js';
+import { authenticate } from './auth.js';
 import './admin.js';
 import { handleConnector } from './connector.js';
 import { logError } from './errors.js';
@@ -24,13 +26,22 @@ function clientIp(req) {
   return req.socket.remoteAddress || 'unknown';
 }
 
+// What still answers everyone in maintenance mode: signing in (which then lets only admins through) and its options.
+const MAINTENANCE_OPEN = new Set(['/api/auth/login', '/api/auth/options', '/api/auth/logout']);
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
 
   if (pathname === '/api/health') {
     await query('SELECT 1');
-    return sendJson(res, 200, { ok: true, version: APP_VERSION });
+    return sendJson(res, 200, { ok: true, version: APP_VERSION, ...(maintenanceOn() ? { maintenance: true } : {}) });
+  }
+
+  // Maintenance mode: only admins use the server. The app keeps working on people's devices and syncs later.
+  if (pathname.startsWith('/api/') && maintenanceOn() && !MAINTENANCE_OPEN.has(pathname)) {
+    const user = await authenticate({ headers: req.headers, ip: clientIp(req) }).catch(() => null);
+    if (!user?.is_admin) return sendJson(res, 503, { error: maintenanceMessage(), maintenance: true });
   }
 
   if (pathname.startsWith('/api/')) {
@@ -93,6 +104,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
+  await loadSettings();
   await bootstrapAdmin();
   // The daily backup and tidy-ups (Settings, Scheduled jobs).
   await startJobs();

@@ -10,8 +10,11 @@ import { HttpError } from './http.js';
 import { authenticate, authenticateAdmin } from './auth.js';
 import { api } from './api.js';
 import { audit } from './audit.js';
-import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured } from './backup.js';
-import { mailConfigured } from './mail.js';
+import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3 } from './backup.js';
+import { mailConfigured, smtpConfigured, sendMail, appUrl } from './mail.js';
+import {
+  FIELDS, describeSettings, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
+} from './settings.js';
 import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
 
@@ -52,6 +55,12 @@ export async function checklist() {
 export async function needsAttention() {
   const items = [];
   const add = (level, title, detail, page) => items.push({ level, title, detail, page });
+
+  if (maintenanceOn()) add('warn', 'Maintenance mode is on', 'Only admins can use the server. Turn it off on Site settings.', 'site-settings');
+  const unreadable = unreadableSecrets();
+  if (unreadable.length) {
+    add('error', "Saved keys can't be read", `${unreadable.join(', ')}: ${keySource()} has changed since they were saved. Enter them again on Site settings.`, 'site-settings');
+  }
 
   const { rows: [err] } = await query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE last_at > now() - interval '1 day')::int AS recent,
     max(last_at) AS last FROM error_log WHERE resolved_at IS NULL`);
@@ -112,6 +121,7 @@ export async function statusReport() {
     counts: { users: db.users, canSignIn: db.active_users, journeys: db.journeys, fuelPurchases: db.fuel, receiptPhotos: db.receipts },
     backups: { schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep() },
     configured: { passwordResetEmail: mailConfigured(), s3: s3Configured() },
+    maintenance: maintenanceOn(),
   };
 }
 
@@ -124,6 +134,66 @@ api.get('/api/admin/status', async (req) => {
 api.get('/api/admin/attention', async (req) => {
   await authenticateAdmin(req);
   return { items: await needsAttention() };
+});
+
+// ───────────────────────── Site settings ─────────────────────────
+
+api.get('/api/admin/settings', async (req) => {
+  await authenticateAdmin(req);
+  return {
+    fields: describeSettings(),
+    encryptionKey: keySource(),
+    maintenance: { on: maintenanceOn(), message: maintenanceMessage() },
+    email: { configured: smtpConfigured(), passwordReset: mailConfigured(), appUrl: appUrl() },
+    s3: { configured: s3Configured() },
+  };
+});
+
+/** Save some settings: { values: { NAME: value } }. A secret left out is unchanged; null or '' clears a saved value. */
+api.put('/api/admin/settings', async (req) => {
+  const me = await authenticateAdmin(req);
+  const values = req.body?.values;
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new HttpError(400, 'Send the settings to save as values');
+  const changed = await saveSettings(values, me.username);
+  if (changed.length) {
+    // Names only: never the values, which may be passwords or keys.
+    await audit(me, 'settings.change', { target: changed.join(', '), detail: { changed }, ip: req.ip });
+    if (changed.includes('MAINTENANCE_MODE')) {
+      await audit(me, maintenanceOn() ? 'maintenance.on' : 'maintenance.off', { ip: req.ip });
+    }
+  }
+  return { changed, fields: describeSettings() };
+});
+
+api.post('/api/admin/settings/test-email', async (req) => {
+  const me = await authenticateAdmin(req);
+  const to = String(req.body?.to ?? '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'Enter the email address to send the test to');
+  if (!smtpConfigured()) throw new HttpError(400, 'Set the mail server first');
+  try {
+    await sendMail({
+      to, subject: 'Mileage Tracker test email',
+      text: `This is a test from Mileage Tracker${appUrl() ? ` at ${appUrl()}` : ''}, sent by ${me.username}. Email works.`,
+    });
+  } catch (e) {
+    await audit(me, 'settings.test_email', { target: to, detail: { ok: false }, ip: req.ip });
+    throw new HttpError(400, `The mail server didn't accept it: ${e.message}`);
+  }
+  await audit(me, 'settings.test_email', { target: to, detail: { ok: true }, ip: req.ip });
+  return { ok: true, message: `Sent to ${to}` };
+});
+
+api.post('/api/admin/settings/test-s3', async (req) => {
+  const me = await authenticateAdmin(req);
+  try {
+    const message = await testS3();
+    return { ok: true, message };
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, `S3 didn't work: ${e.message}`);
+  } finally {
+    await audit(me, 'settings.test_s3', { ip: req.ip });
+  }
 });
 
 // ───────────────────────── Error log ─────────────────────────
@@ -214,4 +284,4 @@ api.get('/api/changelog', async (req) => {
   };
 });
 
-export { JOBS, lineKey };
+export { JOBS, lineKey, FIELDS };

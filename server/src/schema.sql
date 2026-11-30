@@ -272,3 +272,27 @@ CREATE TABLE IF NOT EXISTS checklist_marks (
   marked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (version, line_key, checker)
 );
+
+-- Site settings saved in the app (Settings, Site settings). They win over environment variables of the
+-- same name. Secrets are encrypted (see settings.js).
+CREATE TABLE IF NOT EXISTS site_settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  secret     BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Signed-in devices. A sign-in token names its session; signing a device out revokes the row.
+-- Sessions from before a password change (an older token_version) no longer count.
+CREATE TABLE IF NOT EXISTS sessions (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       UUID NOT NULL,
+  token_version INTEGER NOT NULL,
+  device        TEXT NOT NULL DEFAULT '',
+  ip            TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  revoked_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);

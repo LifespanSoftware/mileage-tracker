@@ -23,11 +23,6 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-- **Keys set on the admin page and stored encrypted (core).** SMTP and S3
-  credentials are environment variables today. Set them in Administration,
-  stored encrypted (AES-256-GCM) and never shown again. Copy from the
-  Knowledge Bank (`src/settings.ts`) or LoopyKin
-  (`server/utils/secret-box.ts`).
 - **SMB share as a backup destination (core).** Backups go to a local
   folder and S3. Add an SMB share, with a Test button for each destination.
   Copy from the Knowledge Bank or Marquee (`src/backup.js`).
@@ -35,26 +30,14 @@ To match the other apps' admin areas. What good looks like, and which app to cop
   Knowledge Bank (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`), and send any
   AI calls through the hub if AI is added. Copy from Marquee
   (`src/knowledgebank.js`) or LoopyKin (`server/utils/knowledge-bank.ts`).
-- **Session list and "sign out other devices" (standard).** Changing a
-  password already signs out other devices; add a list of signed-in devices
-  and a button to sign out the others. Copy from DueBright
-  (`src/pages/AdminSecurity.tsx`).
 - **Admin alerts (standard).** A bell in Administration, plus email or
   push, for new errors, failed backups and a full disk. The push part
   overlaps "Push notifications" under Nice to have. Copy from the Knowledge
   Bank (`src/notify.ts`).
-- **Site settings page (standard).** One admin page for the app's own
-  settings. Copy from DueBright
-  (`src/components/admin/SiteSettingsPanels.tsx`).
-- **Email settings with a test email (standard).** SMTP set in
-  Administration instead of environment variables, with a Send test email
-  button. Copy from the CMS (`src/pages/AdminMailSettings.tsx`).
 - **Invite by email (optional).** Send an invite link instead of setting a
   password for a new user. Copy from Scanfly.
 - **Feature flags (optional).** Switch features on or off without a
   release. Copy from DueBright.
-- **Maintenance mode (optional).** Admins still get in; everyone else sees
-  a message. Copy from DueBright.
 
 ## Accounts & security
 

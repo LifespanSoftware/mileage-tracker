@@ -25,6 +25,11 @@ export class OfflineError extends Error {
   constructor() { super("You're offline"); }
 }
 
+/** The server is in maintenance mode: like being offline, everything stays on the device until it's back. */
+export class MaintenanceError extends ApiError {
+  constructor(message) { super(503, message, { maintenance: true }); }
+}
+
 const listeners = new Set();
 export const onSignedOut = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
@@ -46,6 +51,7 @@ export async function api(method, path, body) {
   let data = null;
   try { data = await res.json(); } catch { /* empty or non-JSON body */ }
   if (res.status === 401 && path !== '/auth/login') listeners.forEach((fn) => fn());
+  if (res.status === 503 && data?.maintenance) throw new MaintenanceError(data.error);
   if (!res.ok) throw new ApiError(res.status, data?.error || `Request failed (${res.status})`, data);
   return data;
 }
@@ -63,9 +69,10 @@ export async function uploadFile(id, blob, mime) {
   }
   if (res.status === 401) listeners.forEach((fn) => fn());
   if (!res.ok) {
-    let msg = `Upload failed (${res.status})`;
-    try { msg = (await res.json()).error || msg; } catch { /* ignore */ }
-    throw new ApiError(res.status, msg);
+    let data = null;
+    try { data = await res.json(); } catch { /* ignore */ }
+    if (res.status === 503 && data?.maintenance) throw new MaintenanceError(data.error);
+    throw new ApiError(res.status, data?.error || `Upload failed (${res.status})`);
   }
 }
 

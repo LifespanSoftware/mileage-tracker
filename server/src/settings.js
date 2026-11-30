@@ -1,0 +1,130 @@
+// Site settings set by an admin in the app (Settings, Site settings): the site address, email, where
+// backups go and the S3 keys, and maintenance mode. A value saved in the app wins over the environment
+// variable of the same name; without one the environment variable is used, so existing installations
+// keep working unchanged.
+//
+// Passwords and keys are stored encrypted (AES-256-GCM). The key comes from SETTINGS_KEY, or from
+// JWT_SECRET when that isn't set. If it changes, saved secrets can no longer be read: they count as
+// not set, the Status page says so, and they need entering again.
+import crypto from 'node:crypto';
+import { query } from './db.js';
+import { HttpError } from './http.js';
+
+const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const bool = (v) => (v === 'true' || v === 'false' ? null : 'must be true or false');
+
+/** Every setting the app page can change, with how to check it. */
+export const FIELDS = {
+  APP_URL: { check: (v) => (/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v) ? null : 'must start with https:// (or http://)') },
+  SMTP_HOST: { check: (v) => (/^[A-Za-z0-9.-]+$/.test(v) ? null : 'must be a host name, e.g. smtp.example.com') },
+  SMTP_PORT: { check: (v) => (/^\d+$/.test(v) && Number(v) > 0 && Number(v) < 65536 ? null : 'must be a port number, e.g. 587') },
+  SMTP_SECURE: { check: bool },
+  SMTP_USER: {},
+  SMTP_PASS: { secret: true },
+  SMTP_FROM: {},
+  BACKUP_TARGET: { check: (v) => (['local', 's3', 'both'].includes(v) ? null : 'must be local, s3 or both') },
+  BACKUP_TIME: { check: (v) => (v === 'off' || TIME_RE.test(v) ? null : 'must be a time like 02:00, or off') },
+  S3_BUCKET: { check: (v) => (/^[a-z0-9.-]{3,63}$/.test(v) ? null : 'must be a bucket name (3 to 63 lower-case letters, numbers, dots or dashes)') },
+  S3_REGION: {},
+  S3_ENDPOINT: { check: (v) => (/^https?:\/\/\S+$/.test(v) ? null : 'must start with https://') },
+  S3_PREFIX: {},
+  S3_FORCE_PATH_STYLE: { check: bool },
+  S3_SSE: { check: (v) => (['AES256', 'aws:kms'].includes(v) ? null : 'must be AES256 or aws:kms') },
+  AWS_ACCESS_KEY_ID: { secret: true },
+  AWS_SECRET_ACCESS_KEY: { secret: true },
+  MAINTENANCE_MODE: { check: bool },
+  MAINTENANCE_MESSAGE: {},
+};
+
+function key() {
+  const base = process.env.SETTINGS_KEY || process.env.JWT_SECRET || '';
+  return Buffer.from(crypto.hkdfSync('sha256', base, 'mileage-tracker', 'site settings v1', 32));
+}
+export const keySource = () => (process.env.SETTINGS_KEY ? 'SETTINGS_KEY' : 'JWT_SECRET');
+
+export function encrypt(text) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
+  const body = Buffer.concat([c.update(String(text), 'utf8'), c.final()]);
+  return `v1:${Buffer.concat([iv, c.getAuthTag(), body]).toString('base64')}`;
+}
+export function decrypt(stored) {
+  const raw = Buffer.from(String(stored).replace(/^v1:/, ''), 'base64');
+  const d = crypto.createDecipheriv('aes-256-gcm', key(), raw.subarray(0, 12));
+  d.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+}
+
+// Saved values, kept in memory so every read is instant. Loaded at start and after each save.
+let saved = new Map();
+let unreadable = [];
+const listeners = new Set();
+export const onSettingsChange = (fn) => listeners.add(fn);
+
+export async function loadSettings() {
+  const { rows } = await query('SELECT key, value, secret FROM site_settings');
+  const next = new Map();
+  const bad = [];
+  for (const r of rows) {
+    if (!r.secret) { next.set(r.key, r.value); continue; }
+    try { next.set(r.key, decrypt(r.value)); } catch { bad.push(r.key); }
+  }
+  saved = next;
+  unreadable = bad;
+  listeners.forEach((fn) => fn());
+}
+
+/** The value in use: saved in the app, else the environment variable, else undefined. */
+export function setting(name) {
+  return saved.has(name) ? saved.get(name) : process.env[name];
+}
+export const unreadableSecrets = () => [...unreadable];
+
+/** What the Site settings page shows. Secrets only say whether they are set, and where. */
+export function describeSettings() {
+  return Object.entries(FIELDS).map(([name, f]) => {
+    const source = saved.has(name) ? 'app' : process.env[name] ? 'environment' : unreadable.includes(name) ? 'unreadable' : null;
+    const value = setting(name) ?? '';
+    return { name, secret: !!f.secret, source, value: f.secret ? '' : value, set: !!value || source === 'unreadable' };
+  });
+}
+
+/**
+ * Save some settings. A value of null (or '') removes the saved one, so the environment variable is used again.
+ * Returns the names that changed.
+ */
+export async function saveSettings(values, by) {
+  const changed = [];
+  const problems = [];
+  for (const [name, raw] of Object.entries(values || {})) {
+    const f = FIELDS[name];
+    if (!f) { problems.push(`${name} is not a setting`); continue; }
+    if (raw === null || raw === '') continue;
+    const v = String(raw).trim();
+    const why = f.check?.(v);
+    if (why) problems.push(`${name} ${why}`);
+  }
+  if (problems.length) throw new HttpError(400, problems.join('; '));
+  for (const [name, raw] of Object.entries(values)) {
+    const f = FIELDS[name];
+    if (raw === null || String(raw).trim() === '') {
+      const { rowCount } = await query('DELETE FROM site_settings WHERE key=$1', [name]);
+      if (rowCount) changed.push(name);
+      continue;
+    }
+    const v = String(raw).trim().slice(0, 2000);
+    if (!f.secret && saved.get(name) === v) continue;
+    await query(
+      `INSERT INTO site_settings (key, value, secret, updated_by) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, secret=EXCLUDED.secret, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+      [name, f.secret ? encrypt(v) : v, !!f.secret, by]);
+    changed.push(name);
+  }
+  if (changed.length) await loadSettings();
+  return changed;
+}
+
+// ── Maintenance mode ──
+export const maintenanceOn = () => setting('MAINTENANCE_MODE') === 'true';
+export const maintenanceMessage = () => (setting('MAINTENANCE_MESSAGE') || '').trim()
+  || 'Mileage Tracker is down for maintenance. Anything you log on this device is kept and syncs when it is back.';

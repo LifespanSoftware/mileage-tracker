@@ -76,6 +76,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   `mileage-tracker`), backups were saved at the top of the bucket with the
   folder name stuck to the front of the file name. The Backups screen now
   shows where each S3 backup was saved.
+- `--add-updater` failed at its last step on some containers, because
+  `pct exec` didn't find `mileage-update` by name. It now uses the full path,
+  and the updater's install stops with a message if it can't put itself in
+  place instead of carrying on.
 - The Proxmox script no longer copies the S3 bucket and keys, site address or
   maintenance mode saved on Site settings, clears the copied backup history,
   and carries `SETTINGS_KEY` over so saved email passwords still work.

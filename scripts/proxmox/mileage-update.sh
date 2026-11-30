@@ -169,7 +169,12 @@ cmd_install() {
   [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
   [[ -f $APP/docker-compose.yml ]] || { echo "No Mileage Tracker in $APP (made by mileage-lxc-from-dokploy.sh)." >&2; exit 1; }
   command -v git >/dev/null || apt-get install -y -q git >/dev/null
-  install -m 755 "$0" "$BIN" 2>/dev/null || true
+  # Copy this script to where the timer runs it from (unless it is already that copy). A failure here stops
+  # the install, rather than leaving a timer that runs nothing.
+  if [[ $(readlink -f "$0") != "$(readlink -f "$BIN" 2>/dev/null || true)" ]]; then
+    install -D -m 755 "$0" "$BIN"
+  fi
+  [[ -x $BIN ]] || { echo "The updater couldn't be put at $BIN" >&2; exit 1; }
   mkdir -p "$STATE" /etc/mileage-update
   chmod 700 /etc/mileage-update
   chown 1000:1000 "$STATE"   # the app runs as uid 1000 inside Docker and writes config.env and requests
@@ -201,7 +206,7 @@ UNIT
   systemctl enable --now mileage-update.timer >/dev/null
   (cd "$APP" && docker compose up -d app >/dev/null 2>&1)
   write_status idle
-  echo "Updater installed. The app shows it on Settings, Status. Check now: mileage-update check"
+  echo "Updater installed at $BIN. The app shows it on Settings, Status. Check now: $BIN check"
 }
 
 cmd_set_token() {

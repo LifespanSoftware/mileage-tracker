@@ -128,7 +128,7 @@ bash mileage-lxc-from-dokploy.sh --add-updater <container id>
 Then, once, install the newest version (from then on the Status page does it):
 
 ```bash
-pct exec <container id> -- mileage-update update
+pct exec <container id> -- /usr/local/bin/mileage-update update
 ```
 
 - Nothing on the Dokploy server is stopped or changed.

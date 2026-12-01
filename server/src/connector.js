@@ -288,7 +288,7 @@ const TOOLS = [
         version: VERSION, connectedAs: conn.label,
         needsAttention: await needsAttention(),
         features: Object.fromEntries(featureList().map((f) => [f.name, f.on])),
-        updates: await (async () => { const u = await updateStatus(); return u.present ? { latest: u.latest, available: u.available, lastUpdate: u.lastUpdate, mode: u.mode } : 'no updater on this server'; })(),
+        updates: await (async () => { const u = await updateStatus(); return u.present ? { latest: u.latest, available: u.available, lastUpdate: u.lastUpdate, mode: u.mode, keptVersions: (u.versions || []).map((v) => ({ version: v.version, installedAt: v.installedAt, running: v.current })) } : 'no updater on this server'; })(),
         users: { total: counts.users, canSignIn: counts.active_users },
         journeys: { total: counts.journeys, latest: counts.latest_journey }, fuelPurchases: counts.fuel_purchases,
         backups: {

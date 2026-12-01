@@ -44,6 +44,7 @@ REPO=${REPO:-https://github.com/LifespanSoftware/mileage-tracker.git}
 BRANCH=${BRANCH:-main}
 GITHUB_TOKEN=${GITHUB_TOKEN:-${GH_TOKEN:-}}
 GITHUB_TOKEN_FILE=${GITHUB_TOKEN_FILE:-}
+DEPLOY_KEY=${DEPLOY_KEY:-}            # yes: the updater reads a private repository with a deploy key, not a token
 PG_MAJOR=${PG_MAJOR:-}                # detected from the live database when empty
 CTID=${CTID:-}
 CT_HOSTNAME=${CT_HOSTNAME:-mileage-tracker}
@@ -91,6 +92,9 @@ The app
   --repo URL, --branch B  Repository and branch for --app-source git  [REPO, BRANCH]
   --github-token-file F   File holding a GitHub token, for a private
                           repository (or set GITHUB_TOKEN)            [GITHUB_TOKEN_FILE]
+  --deploy-key            For a private repository, give the updater a read-only
+                          deploy key made on the container instead of a token.
+                          Offered by itself when only the updater needs GitHub  [DEPLOY_KEY=yes]
 
 New container
   --ctid ID               Container ID (default: next free)           [CTID]
@@ -133,6 +137,7 @@ while [[ $# -gt 0 ]]; do
     --repo) REPO=$2; shift ;;
     --branch) BRANCH=$2; shift ;;
     --github-token-file) GITHUB_TOKEN_FILE=$2; shift ;;
+    --deploy-key) DEPLOY_KEY=yes ;;
     --pg-version) PG_MAJOR=$2; shift ;;
     --ctid) CTID=$2; shift ;;
     --hostname) CT_HOSTNAME=$2; shift ;;
@@ -352,6 +357,17 @@ github_access() { # github_access WHY: check the repository and branch can be re
   fi
   # A public repository answers without a token; a private one says 404 until it has one.
   local code; code=$(GITHUB_TOKEN='' gh_api "$GH_SLUG")
+  if [[ $code == 200 ]]; then DEPLOY_KEY=''; fi
+  # Only the updater needs GitHub (the app isn't built from it): it can use a deploy key instead of a token.
+  if [[ $code != 200 && -z $GITHUB_TOKEN && $APP_SOURCE != git ]]; then
+    choose DEPLOY_KEY "$GH_SLUG looks private. How should the updater read it?" yes \
+      yes "A deploy key: read-only, for this repository only, made on the container (recommended)" \
+      no  "A GitHub token"
+  fi
+  if [[ $DEPLOY_KEY == yes ]]; then
+    [[ $code == 200 ]] || ok "The updater will use a deploy key; you'll add it to GitHub once it's made"
+    return 0
+  fi
   if [[ $code != 200 && -z $GITHUB_TOKEN ]]; then
     info "$GH_SLUG is private (or not found): a token is needed."
     if [[ $UI == dialog ]]; then
@@ -400,7 +416,42 @@ install_updater() { # install_updater CTID
   pct exec "$ct" -- env REPO="$REPO" bash /root/mileage-update.sh install
   pct exec "$ct" -- rm -f /root/mileage-update.sh
   # By its full path: pct exec doesn't always look in /usr/local/bin.
-  pct exec "$ct" -- /usr/local/bin/mileage-update check >/dev/null
+  if [[ $DEPLOY_KEY == yes ]]; then
+    pct exec "$ct" -- /usr/local/bin/mileage-update deploy-key --no-wait
+  else
+    pct exec "$ct" -- /usr/local/bin/mileage-update check >/dev/null
+  fi
+}
+
+# With a deploy key: show it to add on GitHub, wait, then check it works. Outside run(), so it can ask.
+add_deploy_key() { # add_deploy_key CTID
+  local ct=$1 key; [[ $DEPLOY_KEY == yes ]] || return 0
+  key=$(pct exec "$ct" -- cat /etc/mileage-update/deploy_key.pub)
+  local url="https://github.com/$GH_SLUG/settings/keys/new"
+  printf '\n  %sAdd the updater'"'"'s deploy key to GitHub%s\n' "$B" "$N"
+  printf '    1. Open %s\n' "$url"
+  printf '    2. Title: Mileage Tracker updater (container %s)\n' "$ct"
+  printf '    3. Key:\n\n%s\n\n' "$key"
+  printf '    4. Leave "Allow write access" off, and Add key.\n\n'
+  if [[ $ASSUME_YES == 1 ]]; then
+    info "Once it's added: pct exec $ct -- /usr/local/bin/mileage-update check"; return 0
+  fi
+  local tries=0 a
+  while :; do
+    read -rp "  Press Enter once it's added (or type skip to do it later): " a </dev/tty
+    [[ $a == skip ]] && { info "Later: pct exec $ct -- /usr/local/bin/mileage-update check"; return 0; }
+    if pct exec "$ct" -- /usr/local/bin/mileage-update check >/dev/null 2>&1 &&
+       ! pct exec "$ct" -- cat /var/lib/mileage-updates/status.json | grep -q '"checkedAt":"[^"]*","error":"[^"]'; then
+      ok "GitHub accepts the deploy key"
+      if pct exec "$ct" -- test -s /etc/mileage-update/token; then
+        pct exec "$ct" -- rm -f /etc/mileage-update/token
+        ok "Removed the updater's old GitHub token (delete it on GitHub too)"
+      fi
+      return 0
+    fi
+    warn "$(pct exec "$ct" -- cat /var/lib/mileage-updates/status.json | sed -n 's/.*"checkedAt":"[^"]*","error":"\([^"]*\)".*/\1/p')"
+    tries=$((tries + 1)); [[ $tries -lt 5 ]] || { info "Later: pct exec $ct -- /usr/local/bin/mileage-update check"; return 0; }
+  done
 }
 
 # ── --add-updater CTID: only add the updater to a container this script made earlier ──
@@ -414,6 +465,7 @@ if [[ -n $ADD_UPDATER ]]; then
   github_access "for the updater to check for new versions"
   step "Installing the updater"
   run "Installing the updater and checking GitHub" install_updater "$ADD_UPDATER"
+  add_deploy_key "$ADD_UPDATER"
   status_json=$(pct exec "$ADD_UPDATER" -- cat /var/lib/mileage-updates/status.json)
   latest=$(sed -n 's/.*"latest":{"version":"\([^"]*\)".*/\1/p' <<<"$status_json")
   current=$(sed -n 's/.*"current":{"version":"\([^"]*\)".*/\1/p' <<<"$status_json")
@@ -829,7 +881,7 @@ fi
 run "Starting Postgres $PG_MAJOR" in_ct db
 run "Restoring the backup" in_ct restore
 run "Starting the app" in_ct app "$APP_PORT"
-if [[ $UPDATER == yes ]]; then run "Installing the updater" install_updater "$CTID"; fi
+if [[ $UPDATER == yes ]]; then run "Installing the updater" install_updater "$CTID"; add_deploy_key "$CTID"; fi
 pct exec "$CTID" -- rm -f /opt/mileage-tracker/restore/git-auth
 
 read -r n_users n_trips n_fuel < <(pct exec "$CTID" -- cat /opt/mileage-tracker/restore/counts)

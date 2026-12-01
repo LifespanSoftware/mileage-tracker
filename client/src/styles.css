@@ -402,3 +402,30 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .flags .check { align-items: flex-start; }
 .flags .check input { margin-top: 2px; }
 .flag-describe { display: block; font-weight: 400; }
+
+/* Updates on the Status page: the steps while one runs, how it went, and the versions kept to go back to. */
+.panel-subtitle { font-size: 0.95rem; margin: 18px 0 6px; }
+.update-progress { border: 1px solid var(--rule); border-left: 4px solid var(--blue); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; background: var(--blue-soft); }
+.update-progress-title { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 8px; }
+.progress-bar { height: 8px; border-radius: 99px; background: var(--surface); overflow: hidden; margin-bottom: 10px; }
+.progress-bar > div { height: 100%; background: var(--blue); border-radius: 99px; transition: width 0.6s ease; }
+.update-steps { list-style: none; padding: 0; display: grid; gap: 4px; margin-bottom: 8px; }
+.update-steps li { padding-left: 26px; position: relative; color: var(--muted); }
+.update-steps li::before { content: ''; position: absolute; left: 4px; top: 0.35em; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--rule); box-sizing: border-box; }
+.update-steps li.is-done { color: var(--ink); }
+.update-steps li.is-done::before { content: '✓'; border: 0; width: auto; height: auto; top: 0; left: 4px; color: var(--blue); font-weight: 700; }
+.update-steps li.is-now { color: var(--ink); font-weight: 700; }
+.update-steps li.is-now::before { border-color: var(--blue); border-top-color: transparent; animation: update-spin 0.9s linear infinite; }
+@keyframes update-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .update-steps li.is-now::before { animation: none; border-top-color: var(--blue); } .progress-bar > div { transition: none; } }
+.update-result { border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; border-left: 4px solid var(--blue); background: var(--blue-soft); }
+.update-result.is-fail { border-left-color: var(--red); background: var(--red-soft); }
+.update-result-title { font-size: 1.05rem; margin-bottom: 4px; }
+.update-result.is-ok .update-result-title span { color: var(--blue); font-weight: 700; }
+.update-result.is-fail .update-result-title span { color: var(--red); font-weight: 700; }
+.kept-versions { list-style: none; padding: 0; display: grid; gap: 6px; margin-bottom: 10px; }
+.kept-versions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 10px; }
+.kept-versions li.is-current { border-color: var(--blue); }
+.kept-versions li > div { min-width: 0; }
+.kept-versions .kept-when { display: block; }
+.kept-versions .btn { flex-shrink: 0; }

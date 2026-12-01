@@ -28,6 +28,25 @@ To match the other apps' admin areas. What good looks like, and which app to cop
   AI calls through the hub if AI is added. Copy from Marquee
   (`src/knowledgebank.js`) or LoopyKin (`server/utils/knowledge-bank.ts`).
 
+### App updates
+
+- **App updates: automatic updates on by default (core).** A new install
+  starts on "notify" (`UPDATE_MODE` in `scripts/proxmox/mileage-update.sh`
+  falls back to `notify`). Make "auto" the default at a quiet time (about
+  03:00–05:00), still switchable in Site settings. Copy from Pylon
+  (`deploy/pylon-update.timer`).
+- **App updates: Go back to this version (core).** Today only one earlier
+  image is kept (`mileage-tracker:previous`). Keep the last 3 images and list
+  them on the updates screen, each with "Go back to this version". Going back
+  holds automatic updates until an admin resumes them, and refuses a version
+  that can't read the current database. Copy from the Knowledge Bank
+  (`src/sysupdate.ts`, Overview → Updates → Versions).
+- **App updates: show the update working (core).** While an update or a
+  go-back runs, the page polls and shows each step with a progress bar, then
+  "Restarting… this page reconnects by itself", reloads when the new version
+  answers, and ends with a clear success or failure message and the log. Copy
+  from DueBright (`src/components/admin/AppUpdates.tsx`).
+
 ## Accounts & security
 
 - **Password reset for plain-username accounts.** "Forgot your password?"

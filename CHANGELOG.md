@@ -7,6 +7,44 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-01
+
+### Added
+
+- Go back to an earlier version: the Status page lists the versions kept on
+  the container (the last three installed as well as the one running), each
+  with **Go back to this version** (or **Switch to this version** for a newer
+  one). Only the app changes; journeys, fuel, receipts and settings stay as
+  they are, after a backup of the database. Automatic updates then leave the
+  version you went back from alone until a newer one comes out. On the
+  container: `mileage-update versions` and `mileage-update goback <tag>`.
+- Updates show how they're going: each step as it happens (getting the new
+  version, backing up the database, building, restarting, checking it
+  started) with a progress bar and the time taken, "Restarting…" while the
+  app is down, then the page reloads itself onto the new version and says
+  clearly whether it worked, with the update log when it didn't. An update
+  started elsewhere (another admin, Claude, the night-time update) is
+  followed the same way by anyone on the Status page.
+
+### Changed
+
+- Automatic updates are on by default: new versions install themselves at
+  the set time (03:30 unless changed). Site settings can still set updates to
+  only tell you, or turn them off. An installation that never chose switches
+  to automatic.
+- The updater answers the app straight away (a systemd path unit starts it
+  when the app asks) instead of within two minutes. It adds the unit to
+  itself after its next update.
+
+### Try it
+
+- On Settings, Status, the Updates panel lists "Versions kept on this server" (after the first update with this version of the updater)
+- Press **Go back to this version** on an older version: the steps show, the page says "Restarting…", reloads, and says "Now running" that version
+- Your journeys and fuel are all still there after going back
+- **Switch to this version** goes forward to the newest again
+- **Update to** a new version shows each step, reloads itself and ends with "Updated to version …"
+- Site settings, Updates shows "Install new versions by themselves at the set time (default)"
+
 ## [1.2.3] - 2026-11-30
 
 ### Added
@@ -306,7 +344,8 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...HEAD
+[1.2.4]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.0...v1.2.1

@@ -27,7 +27,7 @@ export const KINDS = {
       const { requestUpdate } = await import('./updates.js');
       await requestUpdate('install', `${admin.username} (asked for by Claude)`);
       await audit(admin, 'update.install', { target: params.version, ip });
-      return `Update to ${params.version} started; the updater picks it up within two minutes. See the Status page`;
+      return `Update to ${params.version} started; see the Status page for how it's going`;
     },
   },
 

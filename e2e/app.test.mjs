@@ -639,9 +639,33 @@ try {
   await updates.getByText('9.9.9').first().waitFor();
   tablet.once('dialog', (d) => d.accept());
   await updates.getByRole('button', { name: 'Update to 9.9.9' }).click();
-  await updates.getByText('Waiting for the updater to pick this up').waitFor();
+  await updates.getByText('Waiting for the updater on the container to start').waitFor();
   assert.match(fs.readFileSync(`${process.env.UPDATE_DIR}/request`, 'utf8'), /action=install\nby=admin@example\.com/);
   step('Update now hands the update to the updater');
+
+  // The stand-in updater picks it up and works through the steps; the page follows them, then says how it went.
+  const UD = process.env.UPDATE_DIR;
+  const st = JSON.parse(fs.readFileSync(`${UD}/status.json`, 'utf8'));
+  fs.unlinkSync(`${UD}/request`);
+  const steps = ['Getting the new version from GitHub', 'Backing up the database', 'Building the new version', 'Restarting', 'Checking it started'];
+  const startedAt = new Date().toISOString();
+  fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'installing', updatedAt: startedAt, lastUpdate: { at: startedAt, ok: false, message: '' },
+    progress: { kind: 'update', target: '9.9.9', steps, step: 2, startedAt } }));
+  await updates.locator('.update-steps li.is-now').filter({ hasText: 'Building the new version' }).waitFor();
+  assert.equal(await updates.locator('.update-steps li.is-done').count(), 3, 'the steps done so far are ticked');
+  fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'idle', updatedAt: new Date().toISOString(), available: false,
+    lastUpdate: { at: startedAt, ok: false, from: '1.0.0', to: '9.9.9', message: "Version 9.9.9 didn't start in three minutes. Went back to 1.0.0", by: 'admin@example.com' } }));
+  await updates.locator('.update-result.is-fail').getByText("The update didn't work").waitFor();
+  await updates.locator('.update-result').getByText("Version 9.9.9 didn't start").waitFor();
+  await updates.locator('.update-result').getByRole('button', { name: 'Close' }).click();
+  step('the update shows its steps as they happen, then clearly how it went');
+
+  tablet.once('dialog', (d) => d.accept());
+  await updates.locator('.kept-versions li').filter({ hasText: '0.9.0' }).getByRole('button', { name: 'Go back to this version' }).click();
+  await updates.locator('.update-progress').waitFor();
+  assert.match(fs.readFileSync(`${UD}/request`, 'utf8'), /action=goback\ntag=keep-v0\.9\.0\nby=admin@example\.com/);
+  assert.equal(await updates.locator('.kept-versions li').filter({ hasText: '1.0.0' }).getByText('Running').count(), 1);
+  step('Go back to this version hands it to the updater');
 
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');

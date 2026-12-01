@@ -16,7 +16,7 @@ export async function writeUpdateConfig() {
   if (!fs.existsSync(DIR)) return;
   const clean = (v, re, d) => (re.test(String(v ?? '')) ? String(v) : d);
   const body = [
-    `UPDATE_MODE=${clean(setting('UPDATE_MODE'), /^(off|notify|auto)$/, 'notify')}`,
+    `UPDATE_MODE=${clean(setting('UPDATE_MODE'), /^(off|notify|auto)$/, 'auto')}`,
     `UPDATE_TIME=${clean(setting('UPDATE_TIME'), /^([01]\d|2[0-3]):[0-5]\d$/, '03:30')}`,
     `UPDATE_BRANCH=${clean(setting('UPDATE_BRANCH'), /^[A-Za-z0-9._/-]+$/, 'main')}`,
   ].join('\n');
@@ -46,13 +46,24 @@ export async function updateStatus() {
   return { present: true, ...status, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale };
 }
 
-/** Ask the updater to check, or to install the newest version. It picks this up within two minutes. */
-export async function requestUpdate(action, by) {
+/**
+ * Ask the updater to check, to install the newest version, or to go back to a kept version (`tag`, from the
+ * status's `versions`). Updaters from 4 on start the moment the request is written; older ones within two minutes.
+ */
+export async function requestUpdate(action, by, tag) {
   if (!updaterPresent()) throw new HttpError(404, "This server doesn't have the updater. Update it the way it was installed (Dokploy redeploys, or rebuild the container).");
-  if (!['check', 'install'].includes(action)) throw new HttpError(400, 'action must be check or install');
+  if (!['check', 'install', 'goback'].includes(action)) throw new HttpError(400, 'action must be check, install or goback');
   const s = await updateStatus();
-  if (['checking', 'installing'].includes(s.state)) throw new HttpError(409, `The updater is already ${s.state}`);
-  await fsp.writeFile(path.join(DIR, '.request.tmp'), `action=${action}\nby=${String(by).replace(/[^\w@.+ -]/g, '')}\n`);
+  if (['checking', 'installing'].includes(s.state)) throw new HttpError(409, `The updater is already ${s.state === 'installing' ? 'updating' : 'checking'}`);
+  if (s.waiting && !s.waiting.stale) throw new HttpError(409, 'The updater has already been asked to do something; wait for it to finish');
+  let lines = `action=${action}\n`;
+  if (action === 'goback') {
+    const v = (s.versions || []).find((x) => x.tag === tag);
+    if (!v) throw new HttpError(400, "That version isn't kept on the server");
+    if (v.current) throw new HttpError(400, `Version ${v.version} is already running`);
+    lines += `tag=${v.tag.replace(/[^\w.-]/g, '')}\n`;
+  }
+  await fsp.writeFile(path.join(DIR, '.request.tmp'), `${lines}by=${String(by).replace(/[^\w@.+ -]/g, '')}\n`);
   await fsp.rename(path.join(DIR, '.request.tmp'), path.join(DIR, 'request'));
   return { requested: action };
 }

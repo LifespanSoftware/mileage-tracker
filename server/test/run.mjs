@@ -15,7 +15,12 @@ function updateDir() {
   fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify({
     state: 'idle', updatedAt: new Date().toISOString(), current: { version: '1.0.0', sha: 'aaa' },
     latest: { version: '9.9.9', sha: 'bbb', checkedAt: new Date().toISOString(), error: '' }, available: true,
-    lastUpdate: { at: '', ok: false, from: '', to: '', message: '', by: '' }, mode: 'notify', time: '03:30', branch: 'main', token: true,
+    lastUpdate: { at: '', ok: false, from: '', to: '', message: '', by: '' }, mode: 'auto', time: '03:30', branch: 'main', token: true,
+    versions: [
+      { tag: 'keep-aaa', version: '1.0.0', sha: 'aaa', installedAt: new Date().toISOString(), current: true },
+      { tag: 'keep-v0.9.0', version: '0.9.0', sha: '', installedAt: '', current: false },
+    ],
+    held: false, progress: null,
   }));
   return dir;
 }
@@ -34,6 +39,7 @@ const SUITES = [
 
 let failed = await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'totp.test.mjs')]);
+failed += await run(process.execPath, [path.join(here, 'updater.test.mjs')]);
 for (const suite of SUITES) {
   console.log(`\n── ${suite.file} ──`);
   try {

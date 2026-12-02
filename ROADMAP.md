@@ -30,22 +30,20 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 ### App updates
 
-- **App updates: automatic updates on by default (core).** A new install
-  starts on "notify" (`UPDATE_MODE` in `scripts/proxmox/mileage-update.sh`
-  falls back to `notify`). Make "auto" the default at a quiet time (about
-  03:00–05:00), still switchable in Site settings. Copy from Pylon
-  (`deploy/pylon-update.timer`).
-- **App updates: Go back to this version (core).** Today only one earlier
-  image is kept (`mileage-tracker:previous`). Keep the last 3 images and list
-  them on the updates screen, each with "Go back to this version". Going back
-  holds automatic updates until an admin resumes them, and refuses a version
-  that can't read the current database. Copy from the Knowledge Bank
-  (`src/sysupdate.ts`, Overview → Updates → Versions).
-- **App updates: show the update working (core).** While an update or a
-  go-back runs, the page polls and shows each step with a progress bar, then
-  "Restarting… this page reconnects by itself", reloads when the new version
-  answers, and ends with a clear success or failure message and the log. Copy
-  from DueBright (`src/components/admin/AppUpdates.tsx`).
+- **App updates: Go back to this version (core).** The kept versions and
+  "Go back to this version" shipped in 1.2.4. Still to do: going back holds
+  automatic updates until an admin resumes them (today they only skip the
+  version you went back from until a newer one comes out), and a version
+  that can't read the current database is refused. Copy from the Knowledge
+  Bank (`src/sysupdate.ts`, Overview → Updates → Versions).
+- **App updates: Claude can request a go-back (standard).** Add
+  `request_rollback` to the connector, naming a kept version and waiting for
+  an admin's approval like `request_update` does (`server/src/connector.js`,
+  `server/src/changes.js`).
+- **App updates: Docker and Dokploy installs (optional).** Without the
+  updater, the Status page only says to update the way the app was installed.
+  Show the running and the newest version there too, and say exactly how to
+  update on Docker (rebuild) and Dokploy (redeploy).
 
 ## Accounts & security
 

@@ -28,6 +28,23 @@ To match the other apps' admin areas. What good looks like, and which app to cop
   AI calls through the hub if AI is added. Copy from Marquee
   (`src/knowledgebank.js`) or LoopyKin (`server/utils/knowledge-bank.ts`).
 
+### App updates
+
+- **App updates: Go back to this version (core).** The kept versions and
+  "Go back to this version" shipped in 1.2.4. Still to do: going back holds
+  automatic updates until an admin resumes them (today they only skip the
+  version you went back from until a newer one comes out), and a version
+  that can't read the current database is refused. Copy from the Knowledge
+  Bank (`src/sysupdate.ts`, Overview → Updates → Versions).
+- **App updates: Claude can request a go-back (standard).** Add
+  `request_rollback` to the connector, naming a kept version and waiting for
+  an admin's approval like `request_update` does (`server/src/connector.js`,
+  `server/src/changes.js`).
+- **App updates: Docker and Dokploy installs (optional).** Without the
+  updater, the Status page only says to update the way the app was installed.
+  Show the running and the newest version there too, and say exactly how to
+  update on Docker (rebuild) and Dokploy (redeploy).
+
 ## Accounts & security
 
 - **Password reset for plain-username accounts.** "Forgot your password?"

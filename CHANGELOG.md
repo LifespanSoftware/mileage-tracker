@@ -7,6 +7,39 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-02
+
+### Added
+
+- Automatic updates wait for a safe moment. They install only inside a
+  window (Site settings, Updates: "Install from" and the new "Until",
+  03:30 to 05:30 unless changed; it can run past midnight), and only when
+  nothing is running (a backup, restore or scheduled job), nobody has changed
+  anything for 15 minutes, maintenance mode is off, the last backup worked,
+  there's room on the disk to build, and GitHub's checks passed on the new
+  version. Until the window closes the updater tries again every two minutes.
+  A version whose checks failed never installs by itself, but can still be
+  installed by hand.
+- The Status page shows the window, what an automatic update is waiting for,
+  and the checks right now. "Needs attention" says why a new version hasn't
+  installed itself yet.
+- On the container, `mileage-update safe` says whether now is a safe moment,
+  and why not.
+
+### Changed
+
+- Update now and Go back to this version wait until a backup, restore or
+  scheduled job running at the time has finished.
+- An automatic update that fails isn't tried again for that version; before,
+  it was tried again the next night.
+
+### Try it
+
+- Site settings, Updates has "Install from" and "Until"
+- On Settings, Status, the Updates panel shows "Waits for a safe moment" with the window and a tick for nothing running
+- Change a journey, then open Status: it says someone changed something and it waits 15 minutes
+- Press Update now while Settings, Scheduled jobs is running the backup: it says to try again when the backup has finished
+
 ## [1.2.4] - 2026-12-01
 
 ### Added
@@ -344,7 +377,8 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.5...HEAD
+[1.2.5]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...v1.2.2

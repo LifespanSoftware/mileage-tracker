@@ -637,6 +637,13 @@ try {
   await tablet.getByRole('button', { name: /^Status/ }).click();
   const updates = tablet.locator('section').filter({ has: tablet.getByRole('heading', { name: 'Updates' }) });
   await updates.getByText('9.9.9').first().waitFor();
+  const safe = updates.locator('.safe-moment');
+  await safe.getByText('Automatic updates install between 03:30 and 05:30', { exact: false }).waitFor();
+  await safe.getByText('Waiting to install 9.9.9').waitFor();
+  await safe.getByText('Database backup is running.').waitFor();
+  await safe.locator('.safe-checks li.is-ok').filter({ hasText: "GitHub's checks passed on 9.9.9" }).waitFor();
+  await safe.locator('.safe-checks li.is-wait').filter({ hasText: /^Someone changed something/ }).waitFor();
+  step('automatic updates show their window and what they are waiting for');
   tablet.once('dialog', (d) => d.accept());
   await updates.getByRole('button', { name: 'Update to 9.9.9' }).click();
   await updates.getByText('Waiting for the updater on the container to start').waitFor();

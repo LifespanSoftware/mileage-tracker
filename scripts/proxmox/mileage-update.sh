@@ -12,16 +12,24 @@
 #   mileage-update versions       list the versions kept on the container, to go back to
 #   mileage-update goback TAG     go back (or forward) to a kept version: TAG is the first column of versions
 #   mileage-update status         show what the app sees
+#   mileage-update safe           say whether now is a safe moment for an automatic update, and if not why
 #   mileage-update                what the timer runs every two minutes, and the moment the app asks: answer
 #                                 the app's requests (Check now, Update now, Go back to this version), check
-#                                 every six hours, and install at the set time if automatic
+#                                 every six hours, and if automatic, install in the window at a safe moment
 #
 # The app and the updater share /var/lib/mileage-updates (the app sees it as /updates):
 #   config.env   written by the app from Site settings: UPDATE_MODE (auto|notify|off, auto if not set),
-#                UPDATE_TIME, UPDATE_BRANCH
+#                UPDATE_TIME and UPDATE_UNTIL (the window for automatic updates), UPDATE_BRANCH
+#   ready.txt    written by the app every minute: "at=<epoch seconds>" and a "wait=<reason>" line for each
+#                reason not to update now (a backup or job running, someone using the app, the last backup failed)
 #   request      written by the app: "action=check", "action=install" or "action=goback" with "tag=...", and who asked
 #   status.json  written here: versions, what's available, the kept versions, how the last check and update
-#                went, and the steps of an update while it runs
+#                went, the steps of an update while it runs, GitHub's checks on the new version, and what an
+#                automatic update is waiting for
+#
+# An automatic update waits for a safe moment: inside the window (UPDATE_TIME to UPDATE_UNTIL, in the app's
+# time zone), with the app saying nothing is going on, room on the disk to build, and GitHub's checks (CI)
+# passed on the new commit. It tries again every two minutes until the window closes.
 #   update.log   written here: the output of the last update, shown in the app
 #
 # Each version installed is kept as a Docker image (mileage-tracker:keep-<commit>), the newest few of them,
@@ -48,6 +56,9 @@ VERSIONS=$STATE/.versions             # one per line, newest first: tag, version
 WAIT_TRIES=${MU_WAIT_TRIES:-60}         # times 3 seconds: how long a new version has to start
 REPO_DEFAULT=https://github.com/LifespanSoftware/mileage-tracker.git
 CHECK_EVERY=$((6 * 3600))
+GITHUB_API=${MU_GITHUB_API:-https://api.github.com}
+MIN_FREE_KB=${MU_MIN_FREE_KB:-$((2 * 1024 * 1024))}   # room needed to build a new version: 2 GB
+READY_STALE=300                                       # seconds after which the app's ready.txt is out of date
 LOG=$STATE/update.log
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -75,6 +86,9 @@ write_status() { # write_status STATE
     printf '"lastUpdate":{"at":%s,"ok":%s,"from":%s,"to":%s,"message":%s,"by":%s},' \
       "$(json "$(recall last_at)")" "$( [[ $(recall last_ok) == yes ]] && echo true || echo false)" \
       "$(json "$(recall last_from)")" "$(json "$(recall last_to)")" "$(json "$(recall last_message)")" "$(json "$(recall last_by)")"
+    printf '"window":{"from":%s,"until":%s},"ci":{"sha":%s,"state":%s,"detail":%s},' "$(json "$(update_time)")" "$(json "$(until_time)")" \
+      "$(json "$(recall ci_sha)")" "$(json "$(recall ci_state)")" "$(json "$(recall ci_detail)")"
+    printf '"autoWait":%s,' "$(auto_wait_json)"
     printf '"versions":%s,"held":%s,"progress":%s,' "$(versions_json)" \
       "$( [[ -n $(recall hold_sha) && $(recall hold_sha) == "$(recall latest_sha)" ]] && echo true || echo false)" \
       "$(if [[ $1 == installing ]]; then progress_json; else echo null; fi)"
@@ -89,6 +103,20 @@ write_status() { # write_status STATE
 
 mode() { local m; m=$(get "$STATE/config.env" UPDATE_MODE); [[ $m == off || $m == notify ]] && echo "$m" || echo auto; }
 update_time() { local t; t=$(get "$STATE/config.env" UPDATE_TIME); [[ $t =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && echo "$t" || echo 03:30; }
+# The end of the window: UPDATE_UNTIL, else two hours after UPDATE_TIME.
+until_time() {
+  local t; t=$(get "$STATE/config.env" UPDATE_UNTIL)
+  if [[ $t =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ && $t != "$(update_time)" ]]; then echo "$t"; return; fi
+  local m; m=$(( ($(minutes "$(update_time)") + 120) % 1440 ))
+  printf '%02d:%02d\n' $((m / 60)) $((m % 60))
+}
+minutes() { local h=${1%%:*} m=${1##*:}; echo $((10#$h * 60 + 10#$m)); }
+# Whether now (in the app's time zone) is inside the window; it can run past midnight.
+in_window() {
+  local tz; tz=$(get "$APP/.env" TZ)
+  local n f u; n=$(minutes "${MU_NOW:-$(TZ=${tz:-UTC} date +%H:%M)}"); f=$(minutes "$(update_time)"); u=$(minutes "$(until_time)")
+  if (( f < u )); then (( n >= f && n < u )); else (( n >= f || n < u )); fi
+}
 branch() { local b; b=$(get "$STATE/config.env" UPDATE_BRANCH); [[ $b =~ ^[A-Za-z0-9._/-]+$ ]] && echo "$b" || echo main; }
 repo() { local r; r=$(recall repo); echo "${r:-$REPO_DEFAULT}"; }
 port() { local p; p=$(get "$APP/.env" APP_PORT); echo "${p:-3000}"; }
@@ -177,6 +205,72 @@ wait_for() { # wait_for VERSION: until the app answers with it, up to three minu
   [[ $(current_version) == "$1" ]]
 }
 
+# ── A safe moment for an automatic update ──
+# owner/name on GitHub, for its API.
+gh_slug() {
+  [[ -n ${MU_GITHUB_SLUG:-} ]] && { echo "$MU_GITHUB_SLUG"; return; }
+  local r; r=$(repo)
+  if [[ $r =~ github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$ ]]; then echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}"; else return 1; fi
+}
+# GitHub's checks (CI) on the newest commit: passed, failed, pending, or unknown when they can't be seen (no
+# checks, or a private repository read with a deploy key, which can't use the API). Remembered once settled.
+ci_check() {
+  local sha; sha=$(recall latest_sha)
+  [[ -n $sha ]] || return 0
+  if [[ $(recall ci_sha) == "$sha" && $(recall ci_state) =~ ^(passed|failed)$ ]]; then return 0; fi
+  local slug body hdr state detail
+  remember ci_sha "$sha"
+  if ! slug=$(gh_slug); then
+    remember ci_state unknown; remember ci_detail "The repository isn't on GitHub, so its checks can't be seen."; return 0
+  fi
+  hdr=$(mktemp); chmod 600 "$hdr"
+  printf 'Accept: application/vnd.github+json\n' >"$hdr"
+  [[ -s $TOKEN_FILE ]] && printf 'Authorization: Bearer %s\n' "$(tr -d '[:space:]' <"$TOKEN_FILE")" >>"$hdr"
+  # The token goes in a header file, never on the command line.
+  body=$(curl -fsS --max-time 20 -H @"$hdr" "$GITHUB_API/repos/$slug/commits/$sha/check-runs?per_page=100" 2>/dev/null) || body=''
+  rm -f "$hdr"
+  if [[ -z $body ]]; then
+    state=unknown; detail="GitHub's checks couldn't be read (a private repository needs a token for this)."
+  elif grep -qE '"total_count": *0[,}]' <<<"$body"; then
+    state=unknown; detail='This commit has no checks on GitHub.'
+  elif grep -qE '"conclusion": *"(failure|cancelled|timed_out|action_required|startup_failure)"' <<<"$body"; then
+    state=failed; detail="GitHub's checks failed on the new version, so it won't install by itself."
+  elif grep -qE '"status": *"(queued|in_progress|waiting|pending|requested)"' <<<"$body"; then
+    state=pending; detail="GitHub's checks are still running."
+  else
+    state=passed; detail="GitHub's checks passed."
+  fi
+  remember ci_state "$state"; remember ci_detail "$detail"
+}
+# Each reason not to update automatically right now, one per line; nothing when it's a safe moment.
+safe_reasons() {
+  local ready=$STATE/ready.txt at
+  at=$(get "$ready" at)
+  if [[ ! $at =~ ^[0-9]+$ ]] || (( $(date +%s) - at > READY_STALE )); then
+    echo "The app isn't saying what it's doing (it may be stopped or still starting)."
+  else
+    grep '^wait=' "$ready" | cut -d= -f2- || true
+  fi
+  local free; free=$(df -Pk "$APP" 2>/dev/null | awk 'NR==2 {print $4}')
+  if [[ $free =~ ^[0-9]+$ ]] && (( free < MIN_FREE_KB )); then
+    echo "Not enough room on the disk to build the new version ($((free / 1024)) MB free, $((MIN_FREE_KB / 1024)) MB needed)."
+  fi
+  # GitHub's checks matter only while there's a new version to install.
+  update_available || return 0
+  case $(recall ci_state) in
+    failed) echo "$(recall ci_detail)" ;;
+    pending) echo "GitHub's checks on the new version are still running." ;;
+  esac
+}
+auto_wait_json() {
+  local at; at=$(recall wait_at)
+  [[ -n $at ]] || { echo null; return; }
+  local out='' r
+  while IFS= read -r r; do [[ -n $r ]] && out+="${out:+,}$(json "$r")"; done <"$STATE/.wait_reasons"
+  printf '{"at":%s,"version":%s,"reasons":[%s]}' "$(json "$at")" "$(json "$(recall wait_version)")" "$out"
+}
+clear_wait() { rm -f "$STATE/.wait_at" "$STATE/.wait_reasons" "$STATE/.wait_version"; }
+
 # How the updater signs in to GitHub: a deploy key (preferred), a token, or not at all (a public repository).
 auth_kind() {
   if [[ -s $KEY_FILE ]] && ssh_repo >/dev/null; then echo deploy-key
@@ -222,6 +316,7 @@ do_check() { # do_check [STATE]: STATE is installing when it's the first step of
     remember latest_sha "$(git -C "$SRC" rev-parse FETCH_HEAD)"
     remember latest_version "$(git -C "$SRC" show FETCH_HEAD:server/package.json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n1)"
     remember check_error ''
+    ci_check
   else
     if grep -qiE 'Host key verification failed|REMOTE HOST IDENTIFICATION' <<<"$err"; then
       remember check_error "GitHub's SSH host key didn't match the one the updater expects. Check GitHub's published fingerprints before changing $KNOWN_HOSTS."
@@ -275,7 +370,7 @@ do_update() { # do_update WHO
   wait_for "$to" || { rollback "Version $to didn't start in three minutes" "$from" "$tag"; return 1; }
   remember installed_sha "$sha"
   remember current_tag "$tag"; keep_version "$tag" "$to" "$sha" "$(now)"
-  remember hold_sha ''
+  remember hold_sha ''; remember auto_failed_sha ''; clear_wait
   remember last_ok yes; remember last_message "Updated to $to"
   say "Done: running $to" >>"$LOG"
   # The updater keeps itself up to date too.
@@ -449,6 +544,23 @@ MSG
   fi
 }
 
+# Automatic updates: in the window, at a safe moment. Not a version that was gone back from (until a newer one
+# comes out), nor one that already failed to install by itself. What it waits for is shown in the app.
+auto_tick() {
+  if ! { [[ $(mode) == auto ]] && update_available && [[ $(recall latest_sha) != "$(recall hold_sha)" && $(recall latest_sha) != "$(recall auto_failed_sha)" ]]; }; then
+    clear_wait; return 0
+  fi
+  in_window || return 0
+  [[ $(recall ci_state) == pending || $(recall ci_sha) != "$(recall latest_sha)" ]] && ci_check
+  local reasons; reasons=$(safe_reasons)
+  if [[ -n $reasons ]]; then
+    printf '%s\n' "$reasons" >"$STATE/.wait_reasons"; remember wait_at "$(now)"; remember wait_version "$(recall latest_version)"
+    return 0
+  fi
+  clear_wait
+  do_update "automatic update" || remember auto_failed_sha "$(recall latest_sha)"
+}
+
 # The timer: answer a request from the app, otherwise check now and then and install at the set time.
 cmd_tick() {
   # An updater that replaced itself from a version without the path unit adds it.
@@ -469,19 +581,7 @@ cmd_tick() {
   [[ $(mode) == off ]] && { write_status idle; return; }
   local checked; checked=$(recall checked_at)
   if [[ -z $checked ]] || (( $(date +%s) - $(date -d "$checked" +%s) > CHECK_EVERY )); then do_check; fi
-  # Automatic: install in the hour after the set time (in the app's time zone), once a day.
-  # Not a version that was gone back from (until a newer one comes out).
-  if [[ $(mode) == auto ]] && update_available && [[ $(recall latest_sha) != "$(recall hold_sha)" ]]; then
-    local tz; tz=$(get "$APP/.env" TZ)
-    local nowm setm today
-    nowm=$(TZ=${tz:-UTC} date +%H%M); setm=$(update_time); setm=${setm/:/}
-    today=$(TZ=${tz:-UTC} date +%F)
-    if (( 10#$nowm >= 10#$setm && 10#$nowm < 10#$setm + 100 )) && [[ $(recall auto_tried) != "$today" ]]; then
-      remember auto_tried "$today"
-      do_update "automatic update" || true
-      return
-    fi
-  fi
+  auto_tick
   write_status idle
 }
 
@@ -492,6 +592,10 @@ case ${1:-tick} in
   check) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_check; cat "$STATE/status.json" ;;
   update) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_update "${SUDO_USER:-root} on the container" ;;
   goback) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_goback "${2:-}" "${SUDO_USER:-root} on the container" ;;
+  safe)
+    r=$( { exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; ci_check; write_status idle; safe_reasons; } )
+    w="window $(update_time) to $(until_time), $(in_window && echo 'open now' || echo 'closed now')"
+    if [[ -n $r ]]; then printf 'Not a safe moment (%s):\n%s\n' "$w" "$(sed 's/^/  - /' <<<"$r")"; else echo "A safe moment ($w)."; fi ;;
   versions)
     cur=$(recall current_tag)
     if [[ -s $VERSIONS ]]; then

@@ -21,7 +21,8 @@ const FIELD = {
       ['local,smb', 'Server folder and SMB share'], ['s3,smb', 'S3 bucket and SMB share'], ['local,s3,smb', 'All three']],
   },
   UPDATE_MODE: { label: 'Updates', choices: [['', 'Install new versions by themselves at the set time (default)'], ['auto', 'Install new versions by themselves at the set time'], ['notify', 'Tell me about new versions, and I update'], ['off', "Don't check"]] },
-  UPDATE_TIME: { label: 'Install at', hint: 'With automatic updates: a quiet time, like 03:30, in the server\'s time zone' },
+  UPDATE_TIME: { label: 'Install from', hint: 'With automatic updates: the start of a quiet time, like 03:30, in the server\'s time zone' },
+  UPDATE_UNTIL: { label: 'Until', hint: 'The end of that time, like 05:30. Default two hours after the start' },
   UPDATE_BRANCH: { label: 'Branch', hint: 'Default main' },
   SMB_SHARE: { label: 'Share', hint: 'Like //nas.local/backups or //192.168.1.20/backups' },
   SMB_FOLDER: { label: 'Folder on the share', hint: 'Default mileage-tracker. Made if it is not there' },
@@ -210,8 +211,8 @@ export function SiteSettingsScreen({ me, back }) {
             <TestSmb configured={data.smb?.configured} />
           </SettingsForm>
           {data.updater && (
-            <SettingsForm title="Updates" names={['UPDATE_MODE', 'UPDATE_TIME', 'UPDATE_BRANCH']} data={data} onSaved={saved}
-              intro="The updater on this server's container checks GitHub every six hours. New versions show on the Status page and the bell. Automatic updates are on unless you turn them off: they install within an hour of the set time, after a database backup, and go back by themselves if the new version doesn't start. The last few versions are kept, so you can go back to one from the Status page." />
+            <SettingsForm title="Updates" names={['UPDATE_MODE', 'UPDATE_TIME', 'UPDATE_UNTIL', 'UPDATE_BRANCH']} data={data} onSaved={saved}
+              intro="The updater on this server's container checks GitHub every six hours. New versions show on the Status page and the bell. Automatic updates are on unless you turn them off. They wait for a safe moment between the two times: nothing running, nobody changing anything for 15 minutes, the last backup worked, room on the disk, and GitHub's checks passed on the new version. Each one backs up the database first and goes back by itself if the new version doesn't start. The last few versions are kept, so you can go back to one from the Status page." />
           )}
           <Maintenance data={data} onSaved={saved} />
         </div>

@@ -8,7 +8,7 @@ import { hashPassword } from './auth.js';
 import { api, MAX_FILE_BYTES } from './api.js';
 import { startJobs } from './jobs.js';
 import { loadSettings, maintenanceOn, maintenanceMessage } from './settings.js';
-import { writeUpdateConfig } from './updates.js';
+import { writeUpdateConfig, startReady, noteUse } from './updates.js';
 import { authenticate } from './auth.js';
 import './admin.js';
 import { handleConnector } from './connector.js';
@@ -57,6 +57,7 @@ async function handle(req, res) {
       ctx.body = await readJson(req);
     }
     const out = await m.handler(ctx, res);
+    noteUse(req.method, pathname, ctx.body);
     if (res.headersSent) return;
     if (out && out.status && out.body) return sendJson(res, out.status, out.body);
     return sendJson(res, 200, out ?? { ok: true });
@@ -110,6 +111,8 @@ async function main() {
   await bootstrapAdmin();
   // The daily backup and tidy-ups (Settings, Scheduled jobs).
   await startJobs();
+  // Whether it's a safe moment for the updater to install a new version by itself.
+  startReady();
   const port = Number(process.env.PORT || 3000);
   server.listen(port, () => console.log(`Mileage Tracker v${APP_VERSION} listening on port ${port}`));
 }

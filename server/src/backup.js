@@ -15,6 +15,8 @@ const env = process.env;
 export const BACKUP_DIR = path.resolve(env.BACKUP_DIR || '/backups');
 // One backup, restore or clean-up at a time.
 let busy = false;
+/** Whether a backup, restore or clean-up is running now. */
+export const backupBusy = () => busy;
 export async function exclusive(fn) {
   if (busy) throw new HttpError(409, 'A backup or restore is already running');
   busy = true;

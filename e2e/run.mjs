@@ -31,6 +31,8 @@ fs.writeFileSync(path.join(env.UPDATE_DIR, 'status.json'), JSON.stringify({
     { tag: 'keep-v0.9.0', version: '0.9.0', sha: '', installedAt: '', current: false },
   ],
   held: false, progress: null,
+  window: { from: '03:30', until: '05:30' }, ci: { sha: 'abc', state: 'passed', detail: "GitHub's checks passed." },
+  autoWait: { at: new Date().toISOString(), version: '9.9.9', reasons: ['Database backup is running.'] },
 }));
 const code = await withServer({ db: 'mileage_test_e2e', port: 3190, env, clientDir }, (base) =>
   run(process.execPath, [path.join(here, 'app.test.mjs')], { BASE: base, ...env }));

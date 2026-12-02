@@ -108,7 +108,7 @@ export async function needsAttention() {
   if (u.present) {
     if (u.updaterQuiet) add('warn', "The updater isn't answering", 'Check the mileage-update timer on the container: systemctl status mileage-update.timer', 'status');
     else if (u.lastUpdate?.at && !u.lastUpdate.ok && Date.now() - Date.parse(u.lastUpdate.at) < 7 * 86400000) add('warn', 'The last update failed', u.lastUpdate.message, 'status');
-    if (u.available) add('info', `Version ${u.latest.version} is available`, u.mode === 'auto' && !u.held ? `It installs itself at ${u.time}, or update now from the Status page.` : 'Update from the Status page.', 'status');
+    if (u.available) add('info', `Version ${u.latest.version} is available`, u.mode === 'auto' && !u.held ? (u.autoWait?.reasons?.length ? `Waiting for a safe moment: ${u.autoWait.reasons[0]}` : `It installs itself at a safe moment from ${u.window?.from || u.time}, or update now from the Status page.`) : 'Update from the Status page.', 'status');
   }
 
   const order = { error: 0, warn: 1, info: 2 };

@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.3-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.5-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -185,7 +185,7 @@ Settings → Administration has, besides Users, Backups, the Activity log and th
 - **SMB share as a backup place.** A Windows shared folder, a NAS or a Samba server: set the share (`//server/share`), a folder on it, and a user and password on Site settings, then choose it under "Back up to" alone or with the others. Backups on the share are kept, deleted and restored like the others. The password goes to `smbclient` in a file only the app can read.
 - **Alerts.** A bell on Settings shows new and returning errors, a nearly full disk, an overdue backup, saved keys that can't be read and updates. Anything more than news is also emailed to the addresses under "Send alerts to" on Site settings. The same alert isn't repeated while it's unread and less than a day old; an hourly health check (on Scheduled jobs) looks for the disk, backup and key problems.
 - **Feature flags.** Switch off, for everyone, reading receipts with the camera, importing journeys, the report archive, "Forgot your password?" and invites, and back on. Nothing is deleted; the server refuses the report archive, password reset and invites while they're off.
-- **Updates** (on the Status page). On a Proxmox container made by `scripts/proxmox/mileage-lxc-from-dokploy.sh`, the updater (`scripts/proxmox/mileage-update.sh`) checks GitHub every six hours. The Status page shows the running and newest versions, Check now and Update now; Site settings chooses whether it only tells you or installs new versions itself at a set time. Each update backs up the database first and goes back to the previous version by itself if the new one doesn't start. Elsewhere (Dokploy, plain docker compose) update the way that host does.
+- **Updates** (on the Status page). On a Proxmox container made by `scripts/proxmox/mileage-lxc-from-dokploy.sh`, the updater (`scripts/proxmox/mileage-update.sh`) checks GitHub every six hours. Automatic updates are on by default and wait for a safe moment: inside a window (03:30 to 05:30 unless changed on Site settings, where they can also be set to only tell you, or off), with nothing running (a backup or scheduled job), nobody having changed anything for 15 minutes, maintenance mode off, the last backup having worked, 2 GB free on the disk, and GitHub's checks (CI) passed on the new commit. Until the window closes it tries again every two minutes, and the Status page shows what it is waiting for. The app tells the updater what it's doing by writing `ready.txt` to the shared folder every minute; `mileage-update safe` on the container says whether now is a safe moment. The Status page shows the running and newest versions, Check now and Update now. While an update runs it shows each step as it happens (getting the code, the database backup, the build, restarting, checking it started), says "Restarting…" while the app is down, reloads itself onto the new version and then says plainly how it went. Each update backs up the database first and goes back to the previous version by itself if the new one doesn't start. The last few versions installed are kept on the container (as Docker images), each listed with **Go back to this version**: that changes the app only, after a database backup, and the data stays as it is. Automatic updates then leave the version you went back from alone until a newer one comes out. On the container, `mileage-update versions` lists them and `mileage-update goback <tag>` does the same. A private repository is read with a read-only deploy key (`mileage-update deploy-key` on the container), or a token. Elsewhere (Dokploy, plain docker compose) update the way that host does.
 - **Release checklist.** The `### Try it` lines under each version in `CHANGELOG.md`. Try each one after an update and mark it Pass or Fail, with a note. Press the mark again to clear it.
 
 Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
@@ -254,7 +254,7 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode; feature flags
   src/alerts.js    Admin alerts: the bell and email
   src/updates.js   Talks to the updater on a Proxmox container through a shared folder
-scripts/proxmox/mileage-update.sh  The updater: checks GitHub, backs up, rebuilds, rolls back
+scripts/proxmox/mileage-update.sh  The updater: checks GitHub, backs up, rebuilds, rolls back, keeps versions to go back to
   src/schema.sql   Tables; applied automatically at start
 client/            React PWA built with esbuild
   src/store.js     IndexedDB offline store
@@ -302,7 +302,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.3"}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.5"}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

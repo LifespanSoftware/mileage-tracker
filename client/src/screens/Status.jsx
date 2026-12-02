@@ -1,6 +1,7 @@
 // Administration screens: Status (with "Needs attention"), Error log, Scheduled jobs and the release checklist.
-import { useState } from 'react';
-import { api } from '../api.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../api.js';
+import { reloadToNewVersion } from '../reload.js';
 import { Empty, Md, Segmented, useToast } from '../ui.jsx';
 import { plural } from '../util.js';
 import { errText, useLoad } from './Admin.jsx';
@@ -95,9 +96,174 @@ export function StatusScreen({ back }) {
 
 const MODE = { off: "Off: it doesn't check", notify: 'Tells you about new versions', auto: 'Installs new versions itself' };
 
-function Updates({ u, version, onChange }) {
+// An update or go-back this browser is following, kept across the reload onto the new version.
+const TRACK_KEY = 'mt.update';
+function readTrack() {
+  try {
+    const t = JSON.parse(sessionStorage.getItem(TRACK_KEY) || 'null');
+    return t && Date.now() - t.at < 6 * 3600e3 ? t : null;
+  } catch { return null; }
+}
+function writeTrack(t) {
+  try { if (t) sessionStorage.setItem(TRACK_KEY, JSON.stringify(t)); else sessionStorage.removeItem(TRACK_KEY); } catch { /* storage unavailable */ }
+}
+const elapsed = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+};
+
+/** The steps of an update while it runs: what's done, what's happening now, and a bar. */
+function UpdateProgress({ u, track, restarting }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const p = u.progress;
+  const kind = p?.kind || track?.kind;
+  const target = p?.target || track?.target;
+  const steps = ['Asked the updater', ...(p?.steps || [])];
+  const step = p ? p.step + 1 : 0;
+  const current = steps[step] || '';
+  const isRestart = restarting || /^Restarting|^Checking it started/.test(current);
+  const title = kind === 'undo' ? `That didn't work: going back to ${target || 'the previous version'}`
+    : kind === 'goback' ? `Going to version ${target}`
+    : `Updating${target ? ` to ${target}` : ''}`;
+  const pct = p ? Math.round(((step + (isRestart ? 0.5 : 0.3)) / steps.length) * 100) : 4;
+  return (
+    <div className="update-progress" role="status" aria-live="polite">
+      <p className="update-progress-title">
+        <strong>{isRestart && restarting ? 'Restarting…' : title}</strong>
+        {track?.at && <span className="muted small num"> {elapsed(Date.now() - track.at)}</span>}
+      </p>
+      <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div style={{ width: `${pct}%` }} /></div>
+      {p ? (
+        <ol className="update-steps">
+          {steps.map((label, i) => (
+            <li key={i} className={i < step ? 'is-done' : i === step ? 'is-now' : ''}>
+              {label}{i === step ? '…' : ''}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="muted small">{u.waiting || !u.state || u.state === 'idle' ? 'Waiting for the updater on the container to start. It answers straight away, or within two minutes on an older updater.' : 'Working…'}</p>
+      )}
+      {(isRestart || restarting) && <p className="muted small">The app is unavailable for a moment while it restarts. This page reloads itself onto the new version when it's back.</p>}
+      {!isRestart && <p className="muted small">You can leave this page; it carries on without it.</p>}
+    </div>
+  );
+}
+
+/** How the update this browser followed went, after it has finished (and the page has reloaded). */
+function UpdateResult({ u, track, version, onClose }) {
+  const last = u.lastUpdate || {};
+  const ok = !!last.ok;
+  return (
+    <div className={`update-result ${ok ? 'is-ok' : 'is-fail'}`} role="status">
+      <p className="update-result-title">
+        <span aria-hidden="true">{ok ? '✓' : '✕'}</span>{' '}
+        <strong>{ok ? (track.kind === 'goback' ? `Now running version ${version}` : `Updated to version ${version}`) : track.kind === 'goback' ? "Couldn't change version" : "The update didn't work"}</strong>
+      </p>
+      {!(ok && track.kind !== 'goback') && <p className="small">{last.message || 'See the update log.'}</p>}
+      <p className="muted small">
+        {[ok && last.from && last.to ? `${last.from} → ${last.to}` : '', track.finishedAt ? `took ${elapsed(track.finishedAt - track.at)}` : ''].filter(Boolean).join(' · ')}
+        {ok && track.kind !== 'goback' && <> · <a href="#changelog">What's new</a></>}
+      </p>
+      {!ok && u.log && <details open><summary>Update log</summary><pre className="stack">{u.log}</pre></details>}
+      <div className="btn-row"><button type="button" className="btn btn-quiet btn-small" onClick={onClose}>Close</button></div>
+    </div>
+  );
+}
+
+const CI = {
+  passed: ['ok', "GitHub's checks passed"],
+  failed: ['bad', "GitHub's checks failed"],
+  pending: ['wait', "GitHub's checks are still running"],
+  unknown: ['unknown', "GitHub's checks can't be seen"],
+};
+
+/** When an automatic update installs: in the window, at a safe moment. What it's waiting for, and the checks now. */
+function SafeMoment({ u }) {
+  const from = u.window?.from || u.time;
+  const until = u.window?.until;
+  const app = u.appWaitsFor || [];
+  const ci = u.available && u.ci?.state && u.ci.sha === u.latest?.sha ? CI[u.ci.state] : null;
+  const wait = u.autoWait?.reasons?.length ? u.autoWait : null;
+  return (
+    <div className="safe-moment">
+      <h3 className="panel-subtitle">Waits for a safe moment</h3>
+      <p className="muted small">
+        Automatic updates install between {from}{until ? ` and ${until}` : ''}, once nothing is running, nobody has changed anything for 15 minutes, the last backup worked, there's room on the disk and GitHub's checks passed on the new version. Until the window closes it tries again every two minutes.
+      </p>
+      {wait && (
+        <p className="notice small" role="status">
+          <strong>Waiting to install {wait.version || 'the new version'}</strong> <span className="muted">(checked {when(wait.at)})</span>
+          {wait.reasons.map((r, i) => <span key={i} className="safe-reason">{r}</span>)}
+        </p>
+      )}
+      <ul className="safe-checks small">
+        {app.length === 0
+          ? <li className="is-ok">Nothing running and nobody changing anything right now</li>
+          : app.map((r, i) => <li key={i} className="is-wait">{r}</li>)}
+        {ci && <li className={`is-${ci[0]}`}>{ci[1]} on {u.latest.version}{u.ci.state === 'unknown' && u.ci.detail ? `: ${u.ci.detail}` : ''}</li>}
+      </ul>
+    </div>
+  );
+}
+
+function Updates({ u: loaded, version, onChange }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState(loaded);
+  const [track, setTrackState] = useState(readTrack);
+  const [restarting, setRestarting] = useState(false);
+  useEffect(() => { setLive(loaded); }, [loaded]);
+  const setTrack = useCallback((t) => { writeTrack(t); setTrackState(t); }, []);
+  const u = live;
+  const working = !!u?.present && (u.state === 'checking' || u.state === 'installing' || !!u.waiting);
+  const following = !!track && !track.done;
+  // Once a check (or anything else) finishes, the rest of the Status page catches up.
+  const wasWorking = useRef(working);
+  useEffect(() => {
+    if (wasWorking.current && !working && !following) onChange();
+    wasWorking.current = working;
+  }, [working, following, onChange]);
+
+  // While something is happening, ask every two and a half seconds. While the app restarts it doesn't answer.
+  useEffect(() => {
+    if (!working && !following && !restarting) return undefined;
+    let stop = false;
+    const t = setInterval(async () => {
+      try {
+        const s = await api('GET', '/admin/updates');
+        if (!stop) { setRestarting(false); setLive(s); }
+      } catch (e) {
+        if (!stop && !(e instanceof ApiError && [401, 403].includes(e.status))) setRestarting(true);
+      }
+    }, 2500);
+    return () => { stop = true; clearInterval(t); };
+  }, [working, following, restarting]);
+
+  // Follow an update or go-back to its end, then reload onto the version now running.
+  useEffect(() => {
+    if (!u?.present) return;
+    if (u.state === 'installing' && !following) {
+      // Started elsewhere (another admin, Claude, the night-time automatic update): follow it too.
+      setTrack({ kind: u.progress?.kind || 'update', target: u.progress?.target || '', lastAt: u.lastUpdate?.at || '', at: Date.now(), seen: true });
+      return;
+    }
+    if (!following) return;
+    if (working || restarting) {
+      if (!track.seen) setTrack({ ...track, seen: true });
+      return;
+    }
+    if (u.state === 'idle' && (track.seen || (u.lastUpdate?.at || '') !== track.lastAt)) {
+      const done = { ...track, done: true, finishedAt: Date.now() };
+      setTrack(done);
+      api('GET', '/health').then((h) => {
+        if (h?.version && h.version !== __APP_VERSION__) reloadToNewVersion();
+        else onChange();
+      }).catch(() => onChange());
+    }
+  }, [u, working, restarting, following, track, setTrack, onChange]);
+
   if (!u?.present) {
     return (
       <section className="panel">
@@ -106,24 +272,41 @@ function Updates({ u, version, onChange }) {
       </section>
     );
   }
-  async function ask(action) {
-    if (action === 'install' && !confirm(`Update to version ${u.latest.version}? A backup of the database is taken first. The app restarts, which takes a minute or two, and goes back to ${version} by itself if the new version doesn't start.`)) return;
+
+  async function ask(action, body, follow) {
     setBusy(true);
     try {
-      await api('POST', `/admin/updates/${action}`);
-      toast(action === 'install' ? 'Updating. It starts within two minutes; this page shows how it goes.' : 'Checking. The result shows here within two minutes.');
-      onChange();
+      await api('POST', `/admin/updates/${action}`, body);
+      if (follow) setTrack({ ...follow, lastAt: u.lastUpdate?.at || '', at: Date.now(), seen: false });
+      else toast('Checking. The result shows here in a moment.');
+      setLive({ ...u, waiting: { since: new Date().toISOString(), stale: false } });
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   }
-  const working = u.state === 'checking' || u.state === 'installing' || !!u.waiting;
+  function install() {
+    const ciFailed = u.ci?.state === 'failed' && u.ci.sha === u.latest?.sha ? "GitHub's checks FAILED on this version. " : '';
+    if (!confirm(`${ciFailed}Update to version ${u.latest.version}? A backup of the database is taken first. The app restarts, which takes a few minutes, and goes back to ${version} by itself if the new version doesn't start.`)) return;
+    ask('install', null, { kind: 'update', target: u.latest.version });
+  }
+  function goTo(v, newer) {
+    const what = newer ? `Switch to version ${v.version}?` : `Go back to version ${v.version}?`;
+    if (!confirm(`${what} Only the app changes: journeys, fuel, receipts and settings stay as they are, and a backup of the database is taken first. The app restarts, which takes about a minute.${newer ? '' : ' Automatic updates leave the version you go back from alone until a newer one comes out.'}`)) return;
+    ask('goback', { tag: v.tag }, { kind: 'goback', target: v.version });
+  }
+
+  const showProgress = (u.state === 'installing' || (following && (u.waiting || restarting || track.seen === false)));
+  const versions = u.versions || [];
+  const currentAt = versions.findIndex((v) => v.current);
   return (
     <section className="panel">
       <div className="panel-title-row">
         <h2 className="panel-title">Updates</h2>
-        <button type="button" className="btn btn-quiet btn-small" disabled={busy || working} onClick={() => ask('check')}>Check now</button>
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy || working || following} onClick={() => ask('check')}>Check now</button>
       </div>
-      {u.updaterQuiet && <p className="notice notice-warn">The updater on the container hasn't answered for a while. On the container: <code>systemctl status mileage-update.timer</code></p>}
-      {working && <p className="notice" role="status">{u.state === 'installing' ? 'Installing the update…' : u.state === 'checking' ? 'Checking GitHub…' : 'Waiting for the updater to pick this up (within two minutes)…'}</p>}
+      {u.updaterQuiet && !following && <p className="notice notice-warn">The updater on the container hasn't answered for a while. On the container: <code>systemctl status mileage-update.timer</code></p>}
+      {showProgress && <UpdateProgress u={u} track={track} restarting={restarting} />}
+      {!showProgress && u.state === 'checking' && <p className="notice" role="status">Checking GitHub…</p>}
+      {!showProgress && !following && u.waiting && u.state !== 'checking' && <p className="notice" role="status">Waiting for the updater to pick this up…</p>}
+      {track?.done && !working && <UpdateResult u={u} track={track} version={version} onClose={() => setTrack(null)} />}
       <dl className="facts">
         <div><dt>Running</dt><dd>{version}</dd></div>
         <div>
@@ -134,14 +317,54 @@ function Updates({ u, version, onChange }) {
           </dd>
         </div>
         <div><dt>Mode</dt><dd>{MODE[u.mode] || u.mode}{u.mode === 'auto' ? `, at ${u.time}` : ''} · <a href="#site-settings">change</a></dd></div>
-        {u.lastUpdate?.at && (
+        <div>
+          <dt>GitHub access</dt>
+          <dd>
+            {u.auth === 'deploy-key' ? 'Deploy key (read-only)' : u.auth === 'token' || (!u.auth && u.token) ? 'Token' : 'None (public repository)'}
+            {u.auth !== 'deploy-key' && (u.token || u.latest?.error) && <span className="muted small"> · for a private repository, use a deploy key: on the container run <code>mileage-update deploy-key</code></span>}
+          </dd>
+        </div>
+        {u.lastUpdate?.at && !track?.done && (
           <div><dt>Last update</dt><dd className={u.lastUpdate.ok ? '' : 'warn-text'}>{u.lastUpdate.message} <span className="muted small">({when(u.lastUpdate.at)}{u.lastUpdate.by ? `, ${u.lastUpdate.by}` : ''})</span></dd></div>
         )}
       </dl>
-      {u.available && !working && (
-        <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={() => ask('install')}>Update to {u.latest.version}</button></div>
+      {u.mode === 'auto' && <SafeMoment u={u} />}
+      {u.held && u.available && <p className="notice small">Automatic updates are leaving version {u.latest.version} alone because you went back from it. They start again when a newer version comes out, or install it now below.</p>}
+      {u.available && !working && !following && (
+        <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={install}>Update to {u.latest.version}</button></div>
       )}
-      {u.log && <details><summary>Update log</summary><pre className="stack">{u.log}</pre></details>}
+      <h3 className="panel-subtitle">Versions kept on this server</h3>
+      {versions.length === 0 ? (
+        <p className="muted small">From the next update on, the last few versions are kept here, so you can go back to one if a new version causes trouble.</p>
+      ) : (
+        <>
+          <p className="muted small">Going back changes the app only: journeys, fuel, receipts and settings stay as they are. A backup of the database is taken first.</p>
+          <ul className="kept-versions">
+            {versions.map((v, i) => (
+              <li key={v.tag} className={v.current ? 'is-current' : ''}>
+                <div>
+                  <strong className="num">{v.version}</strong>
+                  {v.sha && <span className="muted small num"> {v.sha.slice(0, 7)}</span>}
+                  <span className="muted small kept-when">{v.installedAt ? `Installed ${when(v.installedAt)}` : 'Running before versions were kept'}</span>
+                </div>
+                {v.current ? <span className="tag">Running</span> : (
+                  <button type="button" className="btn btn-quiet btn-small" disabled={busy || working || following} onClick={() => goTo(v, currentAt >= 0 && i < currentAt)}>
+                    {currentAt >= 0 && i < currentAt ? 'Switch to this version' : 'Go back to this version'}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {u.deployKey && (
+        <details>
+          <summary>Deploy key</summary>
+          <p className="muted small">If GitHub refuses it, add it to the repository: Settings, Deploy keys, Add deploy key, with "Allow write access" left off.</p>
+          <pre className="stack">{u.deployKey}</pre>
+        </details>
+      )}
+      {u.log && !(track?.done && !u.lastUpdate?.ok) && <details><summary>Update log</summary><pre className="stack">{u.log}</pre></details>}
     </section>
   );
 }

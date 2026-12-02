@@ -46,7 +46,7 @@ async function healthCheck() {
   const u = await updateStatus();
   if (u.present && u.available) {
     found.push(`version ${u.latest.version} available`);
-    await raiseAlert({ key: `update:${u.latest.version}`, level: 'info', title: `Version ${u.latest.version} is available`, detail: 'Update from the Status page, or let it install itself (Site settings, Updates).', page: 'status' });
+    await raiseAlert({ key: `update:${u.latest.version}`, level: 'info', title: `Version ${u.latest.version} is available`, detail: u.mode === 'auto' && !u.held ? `It installs itself at a safe moment from ${u.window?.from || u.time}, or update now from the Status page.` : 'Update from the Status page, or let it install itself (Site settings, Updates).', page: 'status' });
   }
   if (u.present && u.lastUpdate?.at && !u.lastUpdate.ok) {
     await raiseAlert({ key: `update-failed:${u.lastUpdate.at}`, level: 'error', title: 'An update failed', detail: u.lastUpdate.message, page: 'status' });
@@ -124,6 +124,8 @@ export const JOBS = [
 ];
 
 const running = new Set();
+/** The names of the jobs running now. */
+export const runningJobs = () => JOBS.filter((j) => running.has(j.id)).map((j) => j.name);
 const nextRun = new Map();
 const timers = new Map();
 

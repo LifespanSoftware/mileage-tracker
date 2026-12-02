@@ -25,7 +25,14 @@ const env = {
 fs.writeFileSync(path.join(env.UPDATE_DIR, 'status.json'), JSON.stringify({
   state: 'idle', updatedAt: new Date().toISOString(), current: { version: '0.0.0', sha: '' },
   latest: { version: '9.9.9', sha: 'abc', checkedAt: new Date().toISOString(), error: '' }, available: true,
-  lastUpdate: { at: '', ok: false, message: '' }, mode: 'notify', time: '03:30', branch: 'main', token: true,
+  lastUpdate: { at: '', ok: false, message: '' }, mode: 'auto', time: '03:30', branch: 'main', token: true,
+  versions: [
+    { tag: 'keep-abc', version: '1.0.0', sha: 'abc', installedAt: new Date().toISOString(), current: true },
+    { tag: 'keep-v0.9.0', version: '0.9.0', sha: '', installedAt: '', current: false },
+  ],
+  held: false, progress: null,
+  window: { from: '03:30', until: '05:30' }, ci: { sha: 'abc', state: 'passed', detail: "GitHub's checks passed." },
+  autoWait: { at: new Date().toISOString(), version: '9.9.9', reasons: ['Database backup is running.'] },
 }));
 const code = await withServer({ db: 'mileage_test_e2e', port: 3190, env, clientDir }, (base) =>
   run(process.execPath, [path.join(here, 'app.test.mjs')], { BASE: base, ...env }));

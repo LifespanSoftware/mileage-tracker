@@ -7,6 +7,77 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-02
+
+### Added
+
+- Automatic updates wait for a safe moment. They install only inside a
+  window (Site settings, Updates: "Install from" and the new "Until",
+  03:30 to 05:30 unless changed; it can run past midnight), and only when
+  nothing is running (a backup, restore or scheduled job), nobody has changed
+  anything for 15 minutes, maintenance mode is off, the last backup worked,
+  there's room on the disk to build, and GitHub's checks passed on the new
+  version. Until the window closes the updater tries again every two minutes.
+  A version whose checks failed never installs by itself, but can still be
+  installed by hand.
+- The Status page shows the window, what an automatic update is waiting for,
+  and the checks right now. "Needs attention" says why a new version hasn't
+  installed itself yet.
+- On the container, `mileage-update safe` says whether now is a safe moment,
+  and why not.
+
+### Changed
+
+- Update now and Go back to this version wait until a backup, restore or
+  scheduled job running at the time has finished.
+- An automatic update that fails isn't tried again for that version; before,
+  it was tried again the next night.
+
+### Try it
+
+- Site settings, Updates has "Install from" and "Until"
+- On Settings, Status, the Updates panel shows "Waits for a safe moment" with the window and a tick for nothing running
+- Change a journey, then open Status: it says someone changed something and it waits 15 minutes
+- Press Update now while Settings, Scheduled jobs is running the backup: it says to try again when the backup has finished
+
+## [1.2.4] - 2026-12-01
+
+### Added
+
+- Go back to an earlier version: the Status page lists the versions kept on
+  the container (the last three installed as well as the one running), each
+  with **Go back to this version** (or **Switch to this version** for a newer
+  one). Only the app changes; journeys, fuel, receipts and settings stay as
+  they are, after a backup of the database. Automatic updates then leave the
+  version you went back from alone until a newer one comes out. On the
+  container: `mileage-update versions` and `mileage-update goback <tag>`.
+- Updates show how they're going: each step as it happens (getting the new
+  version, backing up the database, building, restarting, checking it
+  started) with a progress bar and the time taken, "Restarting…" while the
+  app is down, then the page reloads itself onto the new version and says
+  clearly whether it worked, with the update log when it didn't. An update
+  started elsewhere (another admin, Claude, the night-time update) is
+  followed the same way by anyone on the Status page.
+
+### Changed
+
+- Automatic updates are on by default: new versions install themselves at
+  the set time (03:30 unless changed). Site settings can still set updates to
+  only tell you, or turn them off. An installation that never chose switches
+  to automatic.
+- The updater answers the app straight away (a systemd path unit starts it
+  when the app asks) instead of within two minutes. It adds the unit to
+  itself after its next update.
+
+### Try it
+
+- On Settings, Status, the Updates panel lists "Versions kept on this server" (after the first update with this version of the updater)
+- Press **Go back to this version** on an older version: the steps show, the page says "Restarting…", reloads, and says "Now running" that version
+- Your journeys and fuel are all still there after going back
+- **Switch to this version** goes forward to the newest again
+- **Update to** a new version shows each step, reloads itself and ends with "Updated to version …"
+- Site settings, Updates shows "Install new versions by themselves at the set time (default)"
+
 ## [1.2.3] - 2026-11-30
 
 ### Added
@@ -69,6 +140,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Signed-in devices (Settings, Signed-in devices): where you're signed in,
   with Sign out for one device or all the others. Sign out now ends the
   session on the server too.
+- Deploy keys for the updater: on a private repository it can read GitHub
+  with a read-only SSH deploy key made on the container, instead of a
+  personal token. `mileage-update deploy-key` makes the key, shows it to add
+  under the repository's Settings, Deploy keys, checks it works and then
+  removes the old token. The Proxmox script offers a deploy key when only
+  the updater needs GitHub (`--deploy-key`). The Status page shows how the
+  updater signs in to GitHub and the key to copy.
 
 ### Changed
 
@@ -118,6 +196,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
   after the next error: it shows a count and the email arrives.
 - On Status, Updates shows the running version and the newest on GitHub;
   Check now updates "checked" within two minutes.
+- On the container, run `mileage-update deploy-key`, add the key it shows to
+  the repository's Deploy keys and press Enter: it says the key works, and
+  Status shows GitHub access as "Deploy key (read-only)".
 
 ## [1.2.2] - 2026-11-29
 
@@ -296,7 +377,9 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.5...HEAD
+[1.2.5]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...v1.2.5
+[1.2.4]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.0...v1.2.1

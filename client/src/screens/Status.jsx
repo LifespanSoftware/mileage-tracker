@@ -172,6 +172,42 @@ function UpdateResult({ u, track, version, onClose }) {
   );
 }
 
+const CI = {
+  passed: ['ok', "GitHub's checks passed"],
+  failed: ['bad', "GitHub's checks failed"],
+  pending: ['wait', "GitHub's checks are still running"],
+  unknown: ['unknown', "GitHub's checks can't be seen"],
+};
+
+/** When an automatic update installs: in the window, at a safe moment. What it's waiting for, and the checks now. */
+function SafeMoment({ u }) {
+  const from = u.window?.from || u.time;
+  const until = u.window?.until;
+  const app = u.appWaitsFor || [];
+  const ci = u.available && u.ci?.state && u.ci.sha === u.latest?.sha ? CI[u.ci.state] : null;
+  const wait = u.autoWait?.reasons?.length ? u.autoWait : null;
+  return (
+    <div className="safe-moment">
+      <h3 className="panel-subtitle">Waits for a safe moment</h3>
+      <p className="muted small">
+        Automatic updates install between {from}{until ? ` and ${until}` : ''}, once nothing is running, nobody has changed anything for 15 minutes, the last backup worked, there's room on the disk and GitHub's checks passed on the new version. Until the window closes it tries again every two minutes.
+      </p>
+      {wait && (
+        <p className="notice small" role="status">
+          <strong>Waiting to install {wait.version || 'the new version'}</strong> <span className="muted">(checked {when(wait.at)})</span>
+          {wait.reasons.map((r, i) => <span key={i} className="safe-reason">{r}</span>)}
+        </p>
+      )}
+      <ul className="safe-checks small">
+        {app.length === 0
+          ? <li className="is-ok">Nothing running and nobody changing anything right now</li>
+          : app.map((r, i) => <li key={i} className="is-wait">{r}</li>)}
+        {ci && <li className={`is-${ci[0]}`}>{ci[1]} on {u.latest.version}{u.ci.state === 'unknown' && u.ci.detail ? `: ${u.ci.detail}` : ''}</li>}
+      </ul>
+    </div>
+  );
+}
+
 function Updates({ u: loaded, version, onChange }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -247,7 +283,8 @@ function Updates({ u: loaded, version, onChange }) {
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   }
   function install() {
-    if (!confirm(`Update to version ${u.latest.version}? A backup of the database is taken first. The app restarts, which takes a few minutes, and goes back to ${version} by itself if the new version doesn't start.`)) return;
+    const ciFailed = u.ci?.state === 'failed' && u.ci.sha === u.latest?.sha ? "GitHub's checks FAILED on this version. " : '';
+    if (!confirm(`${ciFailed}Update to version ${u.latest.version}? A backup of the database is taken first. The app restarts, which takes a few minutes, and goes back to ${version} by itself if the new version doesn't start.`)) return;
     ask('install', null, { kind: 'update', target: u.latest.version });
   }
   function goTo(v, newer) {
@@ -291,6 +328,7 @@ function Updates({ u: loaded, version, onChange }) {
           <div><dt>Last update</dt><dd className={u.lastUpdate.ok ? '' : 'warn-text'}>{u.lastUpdate.message} <span className="muted small">({when(u.lastUpdate.at)}{u.lastUpdate.by ? `, ${u.lastUpdate.by}` : ''})</span></dd></div>
         )}
       </dl>
+      {u.mode === 'auto' && <SafeMoment u={u} />}
       {u.held && u.available && <p className="notice small">Automatic updates are leaving version {u.latest.version} alone because you went back from it. They start again when a newer version comes out, or install it now below.</p>}
       {u.available && !working && !following && (
         <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={install}>Update to {u.latest.version}</button></div>

@@ -198,8 +198,20 @@ r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.s === 200 && r.j.present && r.j.available && r.j.latest.version === '9.9.9' && !r.j.updaterQuiet, 'the update status comes from the updater');
 ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'Version 9.9.9 is available'), 'a new version is on the Status page');
 ok(/UPDATE_MODE=auto\n/.test(fsx.readFileSync(`${UD}/config.env`, 'utf8')), 'the update settings are written for the updater, with automatic updates on by default');
-await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'notify', UPDATE_TIME: '04:15' } }, admin);
-ok(/UPDATE_MODE=notify\nUPDATE_TIME=04:15\nUPDATE_BRANCH=main/.test(fsx.readFileSync(`${UD}/config.env`, 'utf8')), 'and rewritten when they change');
+await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'notify', UPDATE_TIME: '04:15', UPDATE_UNTIL: '06:00' } }, admin);
+ok(/UPDATE_MODE=notify\nUPDATE_TIME=04:15\nUPDATE_UNTIL=06:00\nUPDATE_BRANCH=main/.test(fsx.readFileSync(`${UD}/config.env`, 'utf8')), 'and rewritten when they change');
+ok((await call('PUT', '/api/admin/settings', { values: { UPDATE_UNTIL: '6am' } }, admin)).s === 400, 'the end of the window is checked');
+
+// A safe moment: the app tells the updater what it's doing.
+const readyTxt = () => fsx.readFileSync(`${UD}/ready.txt`, 'utf8');
+ok(/^at=\d+\n/.test(readyTxt()) && Math.abs(Number(readyTxt().match(/^at=(\d+)/)[1]) - Date.now() / 1000) < 120, 'the app tells the updater whether now is a safe moment');
+ok(/^wait=Someone changed something/m.test(readyTxt()), 'someone changing something is a reason to wait');
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.j.appWaitsFor.some((w) => /^Someone changed something/.test(w)), 'and shows on the Status page');
+await call('PUT', '/api/admin/settings', { values: { MAINTENANCE_MODE: 'true' } }, admin);
+ok(/^wait=Maintenance mode is on\.$/m.test(readyTxt()), 'so does maintenance mode, straight away');
+await call('PUT', '/api/admin/settings', { values: { MAINTENANCE_MODE: null } }, admin);
+ok(!/Maintenance mode/.test(readyTxt()), 'until it is off');
 ok((await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'sometimes' } }, admin)).s === 400, 'update mode is checked');
 ok((await call('POST', '/api/admin/updates/install', null, fredNow)).s === 403, 'only admins update');
 r = await call('POST', '/api/admin/updates/check', null, admin);
@@ -229,7 +241,7 @@ ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => 
 await call('POST', '/api/admin/jobs/health-check/run', null, admin);
 const updAlerts = (await call('GET', '/api/admin/alerts', null, admin)).j.alerts.map((a) => a.title);
 ok(updAlerts.includes('Version 9.9.9 is available') && updAlerts.includes('An update failed'), 'the health check raises alerts for both');
-await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: null, UPDATE_TIME: null } }, admin);
+await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: null, UPDATE_TIME: null, UPDATE_UNTIL: null } }, admin);
 
 // ── SMB share (only where a test share is given: SMB_TEST_SHARE, SMB_TEST_USER, SMB_TEST_PASSWORD) ──
 if (process.env.SMB_TEST_SHARE) {

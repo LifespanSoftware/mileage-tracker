@@ -429,3 +429,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .kept-versions li > div { min-width: 0; }
 .kept-versions .kept-when { display: block; }
 .kept-versions .btn { flex-shrink: 0; }
+.safe-reason { display: block; margin-top: 4px; }
+.safe-reason::before { content: '• '; }
+.safe-checks { list-style: none; padding: 0; display: grid; gap: 4px; margin-bottom: 10px; }
+.safe-checks li { padding-left: 22px; position: relative; }
+.safe-checks li::before { position: absolute; left: 2px; font-weight: 700; }
+.safe-checks li.is-ok::before { content: '✓'; color: var(--blue); }
+.safe-checks li.is-wait::before { content: '…'; color: var(--muted); }
+.safe-checks li.is-bad::before { content: '✕'; color: var(--red); }
+.safe-checks li.is-unknown::before { content: '?'; color: var(--muted); }

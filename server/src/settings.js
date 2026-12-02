@@ -41,6 +41,7 @@ export const FIELDS = {
   MAINTENANCE_MESSAGE: {},
   UPDATE_MODE: { check: (v) => (['off', 'notify', 'auto'].includes(v) ? null : 'must be off, notify or auto') },
   UPDATE_TIME: { check: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like 03:30') },
+  UPDATE_UNTIL: { check: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'must be a time like 05:30') },
   UPDATE_BRANCH: { check: (v) => (/^[A-Za-z0-9._/-]+$/.test(v) ? null : 'must be a branch name') },
   ALERT_EMAIL: { check: (v) => (v.split(',').every((a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.trim())) ? null : 'must be email addresses, separated by commas') },
   FLAG_RECEIPT_SCAN: { check: bool },

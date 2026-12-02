@@ -38,8 +38,14 @@ case "$1" in
     esac ;;
 esac
 `, { mode: 0o755 });
-// curl: the running app's /api/health, or nothing when the running version doesn't start.
+// curl: GitHub's check runs from $D/ci.json; otherwise the running app's /api/health, or nothing when the
+// running version doesn't start.
 fs.writeFileSync(path.join(STUBS, 'curl'), `#!/usr/bin/env bash
+if [[ "$*" == *check-runs* ]]; then
+  [[ "$*" == *api.test/repos/o/r/commits/* ]] || exit 22
+  [[ -f ${D}/ci.json ]] && cat ${D}/ci.json && exit 0
+  exit 22
+fi
 v=$(cat ${D}/running 2>/dev/null)
 [[ -z $v || $v == *nostart* ]] && exit 7
 printf '{"status":"ok","version":"%s"}' "$v"
@@ -51,9 +57,17 @@ const env = {
   MU_APP: APP, MU_STATE: STATE, MU_BIN: path.join(root, 'mileage-update'), MU_LOCK: path.join(root, 'lock'),
   MU_TOKEN_FILE: path.join(root, 'token'), MU_KEY_FILE: path.join(root, 'key'), MU_KNOWN_HOSTS: path.join(root, 'known_hosts'),
   MU_UNITS: path.join(root, 'units'), MU_WAIT_TRIES: '1', MU_KEEP_VERSIONS: '2',
+  MU_GITHUB_API: 'https://api.test', MU_GITHUB_SLUG: 'o/r', MU_MIN_FREE_KB: '1', MU_NOW: '12:00',
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com',
 };
 const mu = (...args) => execFileSync('bash', [SCRIPT, ...args], { env, encoding: 'utf8' });
+const muAt = (now, ...args) => execFileSync('bash', [SCRIPT, ...args], { env: { ...env, MU_NOW: now }, encoding: 'utf8' });
+// What the app tells the updater: when, and each reason to wait.
+const ready = (reasons = [], at = Date.now()) => fs.writeFileSync(path.join(STATE, 'ready.txt'), [`at=${Math.floor(at / 1000)}`, ...reasons.map((r) => `wait=${r}`)].join('\n') + '\n');
+const ci = (state) => fs.writeFileSync(path.join(D, 'ci.json'), JSON.stringify({ total_count: 2, check_runs: [
+  { name: 'Client unit tests and build', status: 'completed', conclusion: 'success' },
+  { name: 'Server API tests', status: state === 'pending' ? 'in_progress' : 'completed', conclusion: state === 'pending' ? null : state === 'failed' ? 'failure' : 'success' },
+] }));
 const git = (...args) => execFileSync('git', ['-C', ORIGIN, ...args], { env, encoding: 'utf8' }).trim();
 const status = () => JSON.parse(fs.readFileSync(path.join(STATE, 'status.json'), 'utf8'));
 const running = () => fs.readFileSync(path.join(D, 'running'), 'utf8').trim();
@@ -116,10 +130,11 @@ assert.equal(s.held, true, 'automatic updates leave the version gone back from a
 assert.equal(s.available, true, 'but it can still be installed by hand');
 assert.ok(fs.readdirSync(path.join(APP, 'pre-update')).some((f) => f.startsWith('before-going-to-1.0.0')), 'the database is backed up first');
 
-// At the set time, automatic updates don't reinstall it.
-const hhmm = new Date().toISOString().slice(11, 16);
-fs.writeFileSync(path.join(STATE, 'config.env'), `UPDATE_MODE=auto\nUPDATE_TIME=${hhmm}\nUPDATE_BRANCH=main\n`);
-mu('tick');
+// In the window at a safe moment, automatic updates still don't reinstall it.
+fs.writeFileSync(path.join(STATE, 'config.env'), 'UPDATE_MODE=auto\nUPDATE_TIME=03:30\nUPDATE_BRANCH=main\n');
+ci('passed');
+ready();
+muAt('04:00', 'tick');
 assert.equal(running(), '1.0.0', 'held');
 
 // Forward again to the newer kept version.
@@ -157,6 +172,67 @@ assert.equal(running(), '1.4.0');
 assert.equal(s.lastUpdate.ok, false);
 assert.match(s.lastUpdate.message, /isn't kept/);
 assert.match(mu('versions'), /1\.4\.0.*\(running\)/);
+
+// ── Waits for a safe moment ──
+ci('pending');
+release('1.5.0');
+mu('check');
+s = status();
+assert.equal(s.ci.state, 'pending', "GitHub's checks are looked at when a new version is found");
+assert.deepEqual(s.window, { from: '03:30', until: '05:30' }, 'the window ends two hours after it starts unless set');
+ready();
+muAt('02:00', 'tick');
+assert.equal(running(), '1.4.0', 'not before the window');
+assert.equal(status().autoWait, null);
+
+ready(['Database backup is running.']);
+muAt('04:00', 'tick');
+s = status();
+assert.equal(running(), '1.4.0', 'not while the app says something is running');
+assert.deepEqual(s.autoWait.reasons, ['Database backup is running.', "GitHub's checks on the new version are still running."]);
+assert.equal(s.autoWait.version, '1.5.0');
+
+ready();
+muAt('04:02', 'tick');
+assert.equal(running(), '1.4.0', 'nor while the checks are running');
+assert.deepEqual(status().autoWait.reasons, ["GitHub's checks on the new version are still running."]);
+
+ci('passed');
+ready([], Date.now() - 600e3);
+muAt('04:04', 'tick');
+assert.equal(running(), '1.4.0', "nor when the app hasn't said what it's doing lately");
+assert.match(status().autoWait.reasons[0], /isn't saying what it's doing/);
+
+ready();
+execFileSync('bash', [SCRIPT, 'tick'], { env: { ...env, MU_NOW: '04:06', MU_MIN_FREE_KB: String(1024 ** 4) }, encoding: 'utf8' });
+assert.equal(running(), '1.4.0', 'nor without room on the disk');
+assert.match(status().autoWait.reasons[0], /Not enough room on the disk/);
+
+muAt('04:08', 'tick');
+s = status();
+assert.equal(running(), '1.5.0', 'at a safe moment in the window it installs');
+assert.equal(s.lastUpdate.by, 'automatic update');
+assert.equal(s.autoWait, null, 'and stops waiting');
+
+ci('failed');
+release('1.6.0');
+mu('check');
+ready();
+muAt('04:10', 'tick');
+s = status();
+assert.equal(s.ci.state, 'failed');
+assert.equal(running(), '1.5.0', "a version whose checks failed doesn't install itself");
+assert.match(s.autoWait.reasons[0], /checks failed/);
+request('action=install\nby=admin\n');
+assert.equal(running(), '1.6.0', 'but can be installed by hand');
+
+// A window can run past midnight.
+fs.writeFileSync(path.join(STATE, 'config.env'), 'UPDATE_MODE=auto\nUPDATE_TIME=23:00\nUPDATE_UNTIL=01:00\nUPDATE_BRANCH=main\n');
+assert.match(muAt('00:30', 'safe'), /window 23:00 to 01:00, open now/);
+assert.match(muAt('01:30', 'safe'), /closed now/);
+assert.match(muAt('23:30', 'safe'), /^A safe moment/);
+ready(['Maintenance mode is on.']);
+assert.match(muAt('23:30', 'safe'), /Not a safe moment.*\n {2}- Maintenance mode is on\./);
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log('updater: all checks passed');

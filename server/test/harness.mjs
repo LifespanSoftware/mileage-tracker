@@ -40,7 +40,7 @@ export async function withServer({ db, port, env = {}, clientDir = path.join(her
   const server = spawn(process.execPath, [path.join(here, '..', 'src', 'index.js')], {
     stdio: ['ignore', 'ignore', 'inherit'],
     env: {
-      ...process.env, ADMIN_USERNAME: '', ...env, DATABASE_URL: dbUrl.href, PORT: String(port),
+      ...process.env, ADMIN_USERNAME: '', UPDATE_CHECK_URL: 'off', ...env, DATABASE_URL: dbUrl.href, PORT: String(port),
       JWT_SECRET: 'test-secret-test-secret-test-secret-test', BACKUP_DIR: backups, BACKUP_TIME: 'off', CLIENT_DIR: clientDir,
     },
   });

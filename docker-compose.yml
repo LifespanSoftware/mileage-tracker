@@ -23,6 +23,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://mileage:${POSTGRES_PASSWORD}@db:5432/mileage
+      # Tells the Status page how to update this copy (git pull, then docker compose up -d --build).
+      INSTALL_KIND: docker
     volumes:
       - backups:/backups
     ports:

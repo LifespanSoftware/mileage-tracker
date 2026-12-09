@@ -40,10 +40,6 @@ To match the other apps' admin areas. What good looks like, and which app to cop
   `request_rollback` to the connector, naming a kept version and waiting for
   an admin's approval like `request_update` does (`server/src/connector.js`,
   `server/src/changes.js`).
-- **App updates: Docker and Dokploy installs (optional).** Without the
-  updater, the Status page only says to update the way the app was installed.
-  Show the running and the newest version there too, and say exactly how to
-  update on Docker (rebuild) and Dokploy (redeploy).
 
 ## Accounts & security
 

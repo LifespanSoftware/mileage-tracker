@@ -19,7 +19,7 @@ export const KINDS = {
     async prepare() {
       const { updateStatus } = await import('./updates.js');
       const u = await updateStatus();
-      if (!u.present) throw bad("This server doesn't have the updater");
+      if (!u.present) throw bad(`This server can't update itself. ${u.howTo}`);
       if (!u.available) throw bad(`There is no newer version to install (running ${u.current?.version || 'unknown'})`);
       return { params: { version: u.latest.version }, summary: `Update the app from ${u.current?.version || 'its current version'} to ${u.latest.version}. A database backup is taken first; it goes back by itself if the new version doesn't start` };
     },

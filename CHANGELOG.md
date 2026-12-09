@@ -34,6 +34,16 @@ and this project follows [Semantic Versioning](https://semver.org/).
   or don't check), with time pickers for the quiet time and the branch
   tucked under Advanced. A change shows in the panel straight away.
 
+### Added
+
+- Updates on Docker and Dokploy. Without the updater, the Updates panel on
+  the Status page no longer shows buttons that can't work. It shows the
+  version running and the newest on GitHub (checked every six hours, or with
+  Check now), how the app is installed, and the steps to update it that way:
+  press Deploy in Dokploy, or run `git pull` and `docker compose up -d
+  --build`, with a Copy button. The bell and Needs attention say when a new
+  version is out.
+
 ### Try it
 
 - Fuel, Scan receipt with a photo of a fuel receipt taken at a slight angle on a table: the date, amount, litres and retailer are filled in
@@ -41,6 +51,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A field the scanner couldn't read says "Couldn't read this"
 - Settings, Status, Updates: Change, set the quiet time, Save: the panel shows the new times at once
 - Site settings no longer has the update settings, only a link to Status
+- On a Docker or Dokploy install, Settings, Status, Updates shows the newest version on GitHub and the steps to update, with no Update button
 
 ## [1.2.5] - 2026-12-02
 

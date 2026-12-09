@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises';
 import { runBackup, backupSchedule, nextBackupAt, warnAboutBackupTime, exclusive, BACKUP_DIR } from './backup.js';
 import { onSettingsChange, unreadableSecrets, keySource } from './settings.js';
 import { raiseAlert } from './alerts.js';
-import { updateStatus } from './updates.js';
+import { updateStatus, checkForUpdate } from './updates.js';
 import { SESSION_DAYS } from './auth.js';
 
 const HOUR = 3600 * 1000;
@@ -47,6 +47,14 @@ async function healthCheck() {
   if (u.present && u.available) {
     found.push(`version ${u.latest.version} available`);
     await raiseAlert({ key: `update:${u.latest.version}`, level: 'info', title: `Version ${u.latest.version} is available`, detail: u.mode === 'auto' && !u.held ? `It installs itself at a safe moment from ${u.window?.from || u.time}, or update now from the Status page.` : 'Update from the Status page, or let it install itself (Status, Updates, Change).', page: 'status' });
+  }
+  if (!u.present) {
+    await checkForUpdate();
+    const m = await updateStatus();
+    if (m.available) {
+      found.push(`version ${m.latest.version} available`);
+      await raiseAlert({ key: `update:${m.latest.version}`, level: 'info', title: `Version ${m.latest.version} is available`, detail: m.howTo, page: 'status' });
+    }
   }
   if (u.present && u.lastUpdate?.at && !u.lastUpdate.ok) {
     await raiseAlert({ key: `update-failed:${u.lastUpdate.at}`, level: 'error', title: 'An update failed', detail: u.lastUpdate.message, page: 'status' });

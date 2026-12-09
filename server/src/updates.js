@@ -1,14 +1,17 @@
 // Updates, for an installation with the updater (scripts/proxmox/mileage-update.sh) on its container. The
 // app can't rebuild itself, so it shares a folder with the updater (/updates here): it writes the update
 // settings and requests (Check now, Update now), and reads back what the updater found and did. Without
-// that folder (Dokploy, plain docker compose) updates are done the way that host does them.
+// that folder (Dokploy, plain docker compose, Node) the app can't update itself: it checks GitHub for the
+// newest version on its own and says how to update the way it was installed.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { HttpError } from './http.js';
 import { setting, onSettingsChange } from './settings.js';
 
 const DIR = process.env.UPDATE_DIR || '/updates';
+const RUNNING = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 export const updaterPresent = () => fs.existsSync(path.join(DIR, 'status.json'));
 
 /** Copy the update settings from Site settings to where the updater reads them. */
@@ -92,8 +95,77 @@ export function startReady() {
 }
 
 /** What the updater last reported, the end of the update log, and whether a request is waiting. */
+// ───────── Without the updater ─────────
+
+/**
+ * How this copy was installed: 'updater' (a Proxmox container with the updater), 'dokploy', 'docker' or 'node'.
+ * INSTALL_KIND says so (the compose files set it); otherwise a Docker container counts as 'docker'.
+ */
+export function installKind() {
+  if (updaterPresent()) return 'updater';
+  const k = String(process.env.INSTALL_KIND || '').toLowerCase();
+  if (['dokploy', 'docker', 'node'].includes(k)) return k;
+  return fs.existsSync('/.dockerenv') ? 'docker' : 'node';
+}
+
+/** One sentence on how to update this kind of installation, for alerts and the Claude connector. */
+export function howToUpdate(kind = installKind()) {
+  return {
+    dokploy: 'In Dokploy, open this app and press Deploy: it fetches the newest version from GitHub and rebuilds it.',
+    docker: "On the server, in the app's folder: git pull, then docker compose up -d --build.",
+    node: 'On the server: git pull, rebuild the client (npm run build in client/, copied to server/public), then restart the server.',
+  }[kind] || '';
+}
+
+const REPO = process.env.UPDATE_REPO || 'LifespanSoftware/mileage-tracker';
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
+let remote = { version: '', checkedAt: '', error: '' };
+let checking = null;
+
+const newer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+
+/** Ask GitHub for the newest version (the version in package.json on the update branch). */
+async function checkGitHub() {
+  const branch = /^[A-Za-z0-9._/-]+$/.test(setting('UPDATE_BRANCH') || '') ? setting('UPDATE_BRANCH') : 'main';
+  const url = process.env.UPDATE_CHECK_URL || `https://raw.githubusercontent.com/${REPO}/${branch}/package.json`;
+  const checkedAt = new Date().toISOString();
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'mileage-tracker' } });
+    if (!r.ok) throw new Error(r.status === 404 ? "GitHub didn't find it (a private repository can't be checked from here)" : `GitHub answered ${r.status}`);
+    const version = String((await r.json()).version || '');
+    if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error("GitHub's package.json has no version");
+    remote = { version, checkedAt, error: '' };
+  } catch (e) {
+    remote = { ...remote, checkedAt, error: `Couldn't check GitHub: ${e.name === 'TimeoutError' ? 'no answer' : e.message}` };
+  }
+}
+
+/** Check GitHub if it's time (every six hours), or now. Resolves when the check is done. */
+export function checkForUpdate(force = false) {
+  if (updaterPresent() || process.env.UPDATE_CHECK_URL === 'off') return Promise.resolve();
+  if (!checking && (force || !remote.checkedAt || Date.now() - Date.parse(remote.checkedAt) > CHECK_EVERY)) {
+    checking = checkGitHub().finally(() => { checking = null; });
+  }
+  return checking || Promise.resolve();
+}
+
+function manualStatus() {
+  checkForUpdate();
+  const kind = installKind();
+  return {
+    present: false, kind, howTo: howToUpdate(kind), repo: REPO, state: checking ? 'checking' : 'idle',
+    current: { version: RUNNING },
+    latest: { version: remote.version, checkedAt: remote.checkedAt, error: remote.error },
+    available: !!remote.version && newer(remote.version, RUNNING),
+  };
+}
+
 export async function updateStatus() {
-  if (!updaterPresent()) return { present: false };
+  if (!updaterPresent()) return manualStatus();
   let status = {};
   try { status = JSON.parse(await fsp.readFile(path.join(DIR, 'status.json'), 'utf8')); } catch { status = {}; }
   let log = '';
@@ -115,7 +187,10 @@ export async function updateStatus() {
  * status's `versions`). Updaters from 4 on start the moment the request is written; older ones within two minutes.
  */
 export async function requestUpdate(action, by, tag) {
-  if (!updaterPresent()) throw new HttpError(404, "This server doesn't have the updater. Update it the way it was installed (Dokploy redeploys, or rebuild the container).");
+  if (!updaterPresent()) {
+    if (action === 'check') { await checkForUpdate(true); return { ok: true, checked: true }; }
+    throw new HttpError(409, `This server can't update itself. ${howToUpdate()}`);
+  }
   if (!['check', 'install', 'goback'].includes(action)) throw new HttpError(400, 'action must be check, install or goback');
   const s = await updateStatus();
   if (['checking', 'installing'].includes(s.state)) throw new HttpError(409, `The updater is already ${s.state === 'installing' ? 'updating' : 'checking'}`);

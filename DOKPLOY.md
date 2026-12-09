@@ -69,7 +69,9 @@ Use this if you'd rather manage the database as a separate Dokploy service.
    TRUST_PROXY=true
    TZ=Europe/London
    BACKUP_TARGET=local
+   INSTALL_KIND=dokploy
    ```
+   `INSTALL_KIND=dokploy` tells the Status page to say "press Deploy in Dokploy" when there's a new version.
 4. **Advanced → Volumes**: add a volume mount, name `mileage-backups`, mount path `/backups` (otherwise local backups are lost on redeploy).
 5. **Domains**: add your domain with container port `3000`, HTTPS on.
 6. **Deploy**.
@@ -77,6 +79,7 @@ Use this if you'd rather manage the database as a separate Dokploy service.
 ## After deploying
 
 - **Install on your phone**: open the site in Safari (iPhone) or Chrome (Android) and use **Add to Home Screen**.
+- **Updates**: Settings, Status, Updates shows the version running and the newest one on GitHub (checked every six hours, or with Check now; a private repository can't be checked from the app). To update, open the app in Dokploy and press **Deploy**: it fetches the newest code and rebuilds, keeping the data. Take a backup first (Settings, Backups, Back up now). With **Auto Deploy** on in Dokploy, every push to the branch deploys by itself instead.
 - **Health check**: `https://<your-domain>/api/health` returns `{"ok":true}`.
 - **Locked out**: in Dokploy open the app container's terminal and run
   `npm run create-admin -- admin@example.com 'a-new-password'`

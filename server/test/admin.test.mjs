@@ -115,5 +115,21 @@ const marks = (await call('GET', '/api/admin/checklist', null, admin)).j.version
 ok(after === Math.min(5, runsBefore + 1) && marks[1].person?.result === 'pass', 'job runs and checklist marks made after the backup are still there');
 ok((await call('POST', '/api/admin/jobs/receipt-tidy/run', null, admin)).j.run.status === 'ok', 'and new runs are recorded after it');
 
+// ── Updates without the updater (here: a Docker Compose install, and a stand-in for GitHub) ──
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.j.present === false && r.j.kind === 'docker' && /docker compose up -d --build/.test(r.j.howTo), 'without the updater it says how to update this install');
+const { createServer } = await import('node:http');
+const github = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ version: '9.9.9' })); });
+await new Promise((done) => github.listen(Number(new URL(process.env.UPDATE_CHECK_URL).port), '127.0.0.1', done));
+r = await call('POST', '/api/admin/updates/check', null, admin);
+ok(r.s === 200, 'Check now asks GitHub itself');
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.j.latest.version === '9.9.9' && r.j.available === true && r.j.latest.checkedAt, 'and shows the newest version');
+ok((await titles()).includes('Version 9.9.9 is available'), 'Needs attention says a new version is out');
+r = await call('POST', '/api/admin/updates/install', null, admin);
+ok(r.s === 409 && /can't update itself.*docker compose/.test(r.j.error), 'Update now is refused with how to update instead');
+ok((await call('POST', '/api/admin/updates/check', null, erin)).s === 403, 'only admins check');
+github.close();
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exitCode = fails ? 1 : 0;

@@ -111,6 +111,8 @@ export async function needsAttention() {
     if (u.available) add('info', `Version ${u.latest.version} is available`, u.mode === 'auto' && !u.held ? (u.autoWait?.reasons?.length ? `Waiting for a safe moment: ${u.autoWait.reasons[0]}` : `It installs itself at a safe moment from ${u.window?.from || u.time}, or update now from the Status page.`) : 'Update from the Status page.', 'status');
   }
 
+  else if (u.available) add('info', `Version ${u.latest.version} is available`, u.howTo, 'status');
+
   const order = { error: 0, warn: 1, info: 2 };
   return items.sort((x, y) => order[x.level] - order[y.level]);
 }

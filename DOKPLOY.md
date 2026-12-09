@@ -37,6 +37,9 @@ TZ=Europe/London
 # SMTP_USER=
 # SMTP_PASS=
 # SMTP_FROM=Mileage Tracker <mileage@example.com>
+# Optional: the Knowledge Bank (feedback, lessons, and AI for "Read it with AI" on a receipt).
+# KNOWLEDGE_BANK_URL=https://bank.example.com/admin
+# KNOWLEDGE_BANK_KEY=
 
 # Backups: local (Docker volume on the server), s3, or both
 BACKUP_TARGET=local

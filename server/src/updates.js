@@ -33,7 +33,13 @@ function untilTime({ time, until }) {
   return `${String((h + 2) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-export async function writeUpdateConfig() {
+// One write at a time per file: two at once share the temporary file, and the older content could land last.
+let configChain = Promise.resolve();
+export function writeUpdateConfig() {
+  configChain = configChain.then(writeConfigNow);
+  return configChain;
+}
+async function writeConfigNow() {
   if (!fs.existsSync(DIR)) return;
   const u = updateSettings();
   const body = [`UPDATE_MODE=${u.mode}`, `UPDATE_TIME=${u.time}`, `UPDATE_UNTIL=${u.until}`, `UPDATE_BRANCH=${u.branch}`].join('\n');
@@ -44,7 +50,7 @@ export async function writeUpdateConfig() {
     console.error('Could not write the update settings:', e.message);
   }
 }
-onSettingsChange(() => { writeUpdateConfig(); writeReady(); });
+onSettingsChange(() => Promise.all([writeUpdateConfig(), writeReady()]));
 
 // ── A safe moment for an automatic update ──
 // The updater installs by itself only when the app says nothing is going on. The app writes that to ready.txt
@@ -77,7 +83,12 @@ export async function waitReasons() {
 }
 
 /** Tell the updater whether now is a safe moment. */
-export async function writeReady() {
+let readyChain = Promise.resolve();
+export function writeReady() {
+  readyChain = readyChain.then(writeReadyNow);
+  return readyChain;
+}
+async function writeReadyNow() {
   if (!fs.existsSync(DIR)) return;
   try {
     const reasons = await waitReasons();

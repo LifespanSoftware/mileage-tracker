@@ -81,6 +81,7 @@ All settings are read from `.env` (see `.env.example` for the full list with def
 | `BACKUP_TARGET` | no | `local` | `local`, `s3`, `smb`, or several separated by commas (`both` means `local,s3`) |
 | `BACKUP_TIME` | no | `02:00` | Daily backup time, or `off` |
 | `BACKUP_KEEP` | no | `30` | Backups kept per location, until an admin sets the number in Settings → Backups |
+| `KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY` | no | — | The owner's Knowledge Bank and this app's hub key from it. Turns on feedback, `remember` and "Read it with AI" (see [Knowledge Bank](#knowledge-bank)). Can be set in Site settings instead |
 | `S3_BUCKET`, `S3_PREFIX`, `S3_REGION`, `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_SSE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | only if using S3 | — | S3 (or S3-compatible) backup storage |
 
 \* `docker-compose.yml` builds `DATABASE_URL` for you from `POSTGRES_PASSWORD`; it only needs setting by hand when running the server outside Docker (see [Development](#development)).
@@ -173,6 +174,16 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 **Disconnecting.** Settings → Claude connector lists what is connected, by whom and when it was last used; Disconnect cuts it off at once. A connection also stops working if the administrator who made it is blocked or stops being an administrator. Restoring a backup disconnects Claude and puts requests and suggestions back to how they were at the time of the backup.
 
+## Knowledge Bank
+
+The app can join the owner's Knowledge Bank, the shared memory and AI hub used by the other Lifespan apps. Set its address and this app's hub key in Settings → Site settings → Knowledge Bank (or `KNOWLEDGE_BANK_URL` and `KNOWLEDGE_BANK_KEY`) and press **Test the Knowledge Bank**: it says which app the key belongs to and whether Claude is available through the hub.
+
+- **Feedback.** When an admin approves or rejects something Claude asked for, or marks one of Claude's suggestions as added, the bank is told, so Claude learns what the owner wants.
+- **Remember.** The connector's `remember` tool (needs "Let Claude suggest and request changes") keeps a lasting preference, fact or lesson in the bank.
+- **Read it with AI.** When the bank has Claude ready and the "Read receipts with AI" feature is on, the receipt review sheet has a **Read it with AI** button. Only then does the photo leave the phone: the server sends it through the hub to Claude, which reads the date, amount, litres and retailer. What it reads replaces the scanner's and is marked "Read by AI"; a field it couldn't read keeps the scanner's. The app holds no AI key of its own: the hub key is all it needs, and the bank decides which apps may use AI and how much.
+
+Nothing is sent if the address and key aren't set. If the bank stops answering, Needs attention says so and everything else carries on.
+
 ## Admin tasks
 
 Settings → Administration has, besides Users, Backups, the Activity log and the Claude connector:
@@ -253,6 +264,8 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
   src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode; feature flags
   src/alerts.js    Admin alerts: the bell and email
+  src/knowledgebank.js  Knowledge Bank: test, feedback, remember, and whether AI is available through the hub
+  src/ai.js        "Read it with AI": a receipt photo read by Claude through the hub
   src/updates.js   Talks to the updater on a Proxmox container through a shared folder
 scripts/proxmox/mileage-update.sh  The updater: checks GitHub, backs up, rebuilds, rolls back, keeps versions to go back to
   src/schema.sql   Tables; applied automatically at start

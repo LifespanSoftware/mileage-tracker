@@ -17,6 +17,12 @@ export function setFeatures(next) {
 
 export const featureOn = (name) => current[name] !== false;
 
+/** For features that need the server to say yes (like AI through the Knowledge Bank): off unless it has. */
+export function useFeatureConfirmed(name) {
+  useFeature(name);
+  return current[name] === true;
+}
+
 export function useFeature(name) {
   const [, setTick] = useState(0);
   useEffect(() => {

@@ -49,6 +49,8 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      KNOWLEDGE_BANK_URL: ${KNOWLEDGE_BANK_URL:-}
+      KNOWLEDGE_BANK_KEY: ${KNOWLEDGE_BANK_KEY:-}
       TZ: ${TZ:-Europe/London}
       BACKUP_TARGET: ${BACKUP_TARGET:-local}
       BACKUP_TIME: ${BACKUP_TIME:-02:00}

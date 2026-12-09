@@ -8,7 +8,7 @@ import { buildReport, fuelSummary, pencePerLitre } from '../calc.js';
 import { OfflineError } from '../api.js';
 import { Empty, Field, SearchBox, Sheet, parseNum, useToast } from '../ui.jsx';
 import { fuelText, searchList } from '../search.js';
-import { useFeature } from '../features.js';
+import { useFeature, useFeatureConfirmed } from '../features.js';
 import { fmtDate, fmtPounds, monthName, today, uuid, plural } from '../util.js';
 import { VehicleField } from '../VehicleField.jsx';
 import { defaultVehicleId, vehicleName } from '../vehicles.js';
@@ -114,12 +114,36 @@ export function FuelForm({ purchase, onDone }) {
       // Read the photo as taken: the copy kept as the receipt is smaller, and small print needs every pixel.
       const { scanReceipt } = await import('../receipt-scan.js');
       const result = await scanReceipt(file.type.startsWith('image/') ? file : await getReceiptBlob(ids[0]), setScanStatus, controller.signal);
-      if (!controller.signal.aborted) setScanResult(result);
+      if (!controller.signal.aborted) setScanResult({ ...result, receiptId: ids[0] });
     } catch (err) {
       if (!controller.signal.aborted) toast(`Could not read receipt: ${err.message}. You can enter details manually; any attached receipt is kept.`, 'error');
     } finally {
       if (!controller.signal.aborted) { setBusy(false); setScanStatus(''); }
     }
+  }
+  const aiReady = useFeatureConfirmed('receiptAi');
+  const [aiBusy, setAiBusy] = useState(false);
+  async function readWithAi() {
+    setAiBusy(true);
+    try {
+      const { readReceiptWithAi } = await import('../api.js');
+      const r = await readReceiptWithAi(await getReceiptBlob(scanResult.receiptId));
+      setScanResult(cur => {
+        if (!cur) return cur;
+        const fields = { ...cur.fields };
+        const hints = { ...(cur.hints || {}) };
+        for (const key of ['date', 'amount', 'litres', 'description']) {
+          if (!r.fields[key]) continue;
+          if (fields[key] && fields[key] !== r.fields[key]) hints[key] = `Read by AI. The scanner read ${fields[key]}`;
+          else hints[key] = 'Read by AI';
+          fields[key] = r.fields[key];
+        }
+        return { ...cur, fields, hints, ai: true };
+      });
+      toast(Object.values(r.fields).some(Boolean) ? 'Read with AI. Check it against the receipt.' : "The AI couldn't read it either", Object.values(r.fields).some(Boolean) ? undefined : 'error');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally { setAiBusy(false); }
   }
   function applyScan() {
     const fields = scanResult.fields;
@@ -265,6 +289,12 @@ export function FuelForm({ purchase, onDone }) {
           {['date', 'amount', 'litres', 'description'].map(key => <Field key={key} label={{date:'Purchase date',amount:'Amount paid (£)',litres:'Litres',description:'Retailer'}[key]} hint={scanResult.hints?.[key] || (scanResult.fields[key] ? '' : "Couldn't read this")}>
             {id => <input id={id} type={key === 'date' ? 'date' : 'text'} value={scanResult.fields[key]} onChange={e => { const value = e.target.value; setScanResult(cur => ({ ...cur, fields: { ...cur.fields, [key]: value } })); }} />}
           </Field>)}
+          {aiReady && scanResult.receiptId && !scanResult.ai && (
+            <div className="ai-read">
+              <button type="button" className="btn btn-quiet" disabled={aiBusy} onClick={readWithAi}>{aiBusy ? 'Reading with AI…' : 'Read it with AI'}</button>
+              <p className="muted small">{['date', 'amount', 'litres', 'description'].some(k => !scanResult.fields[k]) ? "Something's missing? " : ''}Sends this receipt photo to Claude through your Knowledge Bank and fills in what it reads. Nothing is saved until you press Save fuel.</p>
+            </div>
+          )}
           <details><summary>Read receipt text</summary><pre style={{whiteSpace:'pre-wrap'}}>{scanResult.text}</pre></details>
           <div className="btn-row">
             <button type="button" className="btn btn-quiet" onClick={() => setScanResult(null)}>Keep current input</button>

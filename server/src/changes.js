@@ -1,5 +1,6 @@
 // Changes Claude can ask for through the connector. Each kind checks the request against the current
 // state and writes the summary an admin reads; nothing is applied until an admin approves it in the app.
+import { feedback } from './knowledgebank.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { audit } from './audit.js';
@@ -143,6 +144,8 @@ export async function decideChange(id, approve, admin, ip) {
     [Number(id) || 0, approve ? 'applying' : 'rejected', admin.username]);
   const request = rows[0];
   if (!request) throw new HttpError(404, 'That request has already been decided');
+  // Teach the Knowledge Bank what the owner says yes and no to.
+  feedback(`Claude asked Mileage Tracker to: ${request.summary}${request.reason ? `. Its reason: ${request.reason}` : ''}`, approve, { topic: 'claude requests' });
   if (!approve) {
     await audit(admin, 'change.reject', { target: request.summary, ip });
     return { ...request };

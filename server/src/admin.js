@@ -19,6 +19,7 @@ import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
 import { alertOut, unreadAlerts } from './alerts.js';
 import { updateStatus, requestUpdate } from './updates.js';
+import { test as kbTest, configured as kbConfigured, lastTest as kbLast } from './knowledgebank.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const STARTED_AT = new Date();
@@ -113,6 +114,9 @@ export async function needsAttention() {
 
   else if (u.available) add('info', `Version ${u.latest.version} is available`, u.howTo, 'status');
 
+  const kb = kbLast();
+  if (kb && !kb.ok) add('warn', "The Knowledge Bank isn't answering", `${kb.error}. Check the address and hub key on Site settings, then Test.`, 'site-settings');
+
   const order = { error: 0, warn: 1, info: 2 };
   return items.sort((x, y) => order[x.level] - order[y.level]);
 }
@@ -126,6 +130,7 @@ export async function statusReport() {
   return {
     needsAttention: await needsAttention(),
     updates: await updateStatus(),
+    knowledgeBank: { configured: kbConfigured(), last: kbLast() },
     version: VERSION, startedAt: STARTED_AT, uptimeSeconds: Math.round(process.uptime()),
     server: { node: process.version, platform: `${os.type()} ${os.release()}`, memoryBytes: process.memoryUsage().rss, timeZone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone },
     database: { version: db.version, sizeBytes: Number(db.size) },
@@ -160,6 +165,7 @@ api.get('/api/admin/settings', async (req) => {
     s3: { configured: s3Configured() },
     smb: { configured: smbConfigured() },
     updater: (await updateStatus()).present,
+    knowledgeBank: { configured: kbConfigured(), last: kbLast() },
   };
 });
 
@@ -266,6 +272,14 @@ api.get('/api/admin/features', async (req) => {
 api.put('/api/admin/features/:name', async (req) => {
   const me = await authenticateAdmin(req);
   return { feature: await setFeature(req.params.name, req.body?.on, me, req.ip) };
+});
+
+api.post('/api/admin/settings/test-knowledge-bank', async (req) => {
+  const me = await authenticateAdmin(req);
+  const r = await kbTest();
+  await audit(me, 'settings.test_knowledge_bank', { ip: req.ip });
+  if (!r.ok) throw new HttpError(400, r.error);
+  return r;
 });
 
 api.post('/api/admin/settings/test-smb', async (req) => {

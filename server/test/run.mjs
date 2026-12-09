@@ -30,6 +30,7 @@ const SUITES = [
   { file: 'vehicles.test.mjs', db: 'mileage_test_vehicles', port: 3183, env: admin },
   { file: 'connector.test.mjs', db: 'mileage_test_connector', port: 3185, env: admin },
   { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: { ...admin, INSTALL_KIND: 'docker', UPDATE_CHECK_URL: 'http://127.0.0.1:3296/package.json' } },
+  { file: 'knowledgebank.test.mjs', db: 'mileage_test_kb', port: 3188, env: { ...admin, KB_PORT: '3295', KNOWLEDGE_BANK_URL: 'http://127.0.0.1:3295/admin', KNOWLEDGE_BANK_KEY: 'kb_mileage_test' } },
   { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,

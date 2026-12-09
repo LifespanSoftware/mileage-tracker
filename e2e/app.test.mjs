@@ -158,11 +158,17 @@ try {
   assert.equal(await page.getByLabel('Amount paid (£)').inputValue(), '59.19');
   assert.equal(await page.getByLabel('Litres').last().inputValue(), '42.31');
   assert.equal(await page.getByLabel('Retailer').inputValue(), 'TESCO EXTRA');
+  // The stand-in Knowledge Bank's Claude reads the same receipt; what it reads is marked.
+  await page.getByRole('button', { name: 'Read it with AI' }).click();
+  await page.getByText('Read by AI').first().waitFor();
+  assert.equal(await page.getByLabel('Amount paid (£)').inputValue(), '59.19');
+  assert.equal(await page.getByLabel('Purchase date').inputValue(), fuelIso, "a field the AI couldn't read keeps the scanner's");
+  assert.equal(await page.getByRole('button', { name: 'Read it with AI' }).count(), 0, 'read once');
   await page.getByRole('button', { name: 'Use these details' }).click();
   await fuelForm.getByLabel('Vehicle').selectOption({ label: VAN });
   await fuelForm.getByRole('button', { name: 'Save fuel' }).click();
   await page.locator('.logbook li').filter({ hasText: 'TESCO EXTRA' }).filter({ hasText: VAN }).waitFor();
-  step('receipt scanned on the device and saved as fuel');
+  step('receipt scanned on the device, read again with AI through the Knowledge Bank, and saved as fuel');
 
   // ── Report: totals, vehicle filter, CSV and PDF ──
   await tab(page, 'Report');

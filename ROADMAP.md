@@ -23,10 +23,6 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-- **Knowledge Bank hub (core).** Send feedback and lasting facts to the
-  Knowledge Bank (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`), and send any
-  AI calls through the hub if AI is added. Copy from Marquee
-  (`src/knowledgebank.js`) or LoopyKin (`server/utils/knowledge-bank.ts`).
 
 ### App updates
 

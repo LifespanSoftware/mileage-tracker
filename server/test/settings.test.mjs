@@ -134,7 +134,7 @@ const fredNow = await login('fred', 'fredpass2');
 // ── Feature flags ──
 ok((await call('GET', '/api/admin/features', null, fredNow)).s === 403, 'feature flags are for admins only');
 r = await call('GET', '/api/admin/features', null, admin);
-ok(r.j.features.length === 5 && r.j.features.every((f) => f.on && f.title && f.describe), 'every feature starts on');
+ok(r.j.features.length === 6 && r.j.features.some((f) => f.name === 'receiptAi' || f.key === 'receiptAi' || f.id === 'receiptAi') && r.j.features.every((f) => f.on && f.title && f.describe), 'every feature starts on');
 ok((await call('GET', '/api/auth/me', null, admin)).j.features.reportArchive === true, 'the app is told which features are on');
 r = await call('PUT', '/api/admin/features/reportArchive', { on: false }, admin);
 ok(r.s === 200 && r.j.feature.on === false, 'switch the report archive off');

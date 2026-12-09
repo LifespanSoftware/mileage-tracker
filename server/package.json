@@ -13,6 +13,7 @@
     "create-admin": "node src/create-admin.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
     "nodemailer": "^10.5.0",
     "pg": "^8.13.0"
   },

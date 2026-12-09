@@ -276,6 +276,98 @@ function UpdateSettings({ onClose, onSaved }) {
   );
 }
 
+// ───── Installs without the updater (Dokploy, Docker Compose, Node): how to update there ─────
+
+const KIND = { dokploy: 'Dokploy', docker: 'Docker Compose', node: 'Node, without Docker' };
+
+function Commands({ lines }) {
+  const toast = useToast();
+  const text = lines.join('\n');
+  return (
+    <div className="commands">
+      <pre className="stack">{text}</pre>
+      <button type="button" className="btn btn-quiet btn-small" onClick={() => navigator.clipboard?.writeText(text).then(() => toast('Copied'), () => toast("Couldn't copy", 'error'))}>Copy</button>
+    </div>
+  );
+}
+
+function HowToUpdate({ kind }) {
+  const backup = <li>Take a backup first: Settings, <a href="#backups">Backups</a>, Back up now.</li>;
+  const after = <li>Come back here: Running shows the new version. Phones pick it up the next time the app is opened.</li>;
+  if (kind === 'dokploy') {
+    return (
+      <ol className="how-to small">
+        {backup}
+        <li>In Dokploy, open this project and the Mileage Tracker app (or compose service).</li>
+        <li>Press <strong>Deploy</strong>. Dokploy fetches the newest code from GitHub and rebuilds it. The app is away for a minute or two; journeys, fuel, receipts and settings stay as they are.</li>
+        {after}
+      </ol>
+    );
+  }
+  if (kind === 'docker') {
+    return (
+      <ol className="how-to small">
+        {backup}
+        <li>On the server, go to the folder with <code>docker-compose.yml</code> and run:
+          <Commands lines={['git pull', 'docker compose up -d --build']} />
+          If you use HTTPS through Caddy, add <code>--profile https</code> after <code>compose</code>. The data is kept in Docker volumes, so it stays.
+        </li>
+        {after}
+      </ol>
+    );
+  }
+  return (
+    <ol className="how-to small">
+      {backup}
+      <li>On the server, in the app's folder, run:
+        <Commands lines={['git pull', 'cd client && npm ci && npm run build', 'rm -rf ../server/public && cp -r dist ../server/public', 'cd ../server && npm ci']} />
+      </li>
+      <li>Restart the server the way you started it (for example <code>systemctl restart mileage-tracker</code>, or stop and run <code>npm start</code> again).</li>
+      {after}
+    </ol>
+  );
+}
+
+function ManualUpdates({ u, version, onChange }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    setBusy(true);
+    try { await api('POST', '/admin/updates/check'); onChange(); } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  const kind = u?.kind || 'docker';
+  const latest = u?.latest || {};
+  return (
+    <section className="panel">
+      <div className="panel-title-row">
+        <h2 className="panel-title">Updates</h2>
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy} onClick={check}>{busy ? 'Checking…' : 'Check now'}</button>
+      </div>
+      <dl className="facts">
+        <div><dt>Running</dt><dd>{version}</dd></div>
+        <div>
+          <dt>On GitHub</dt>
+          <dd>
+            {latest.error ? <span className="warn-text">{latest.error}</span> : latest.version || (busy || u?.state === 'checking' ? 'Checking…' : 'Not checked yet')}
+            {latest.checkedAt && <span className="muted small"> · checked {when(latest.checkedAt)}</span>}
+          </dd>
+        </div>
+        <div><dt>Installed with</dt><dd>{KIND[kind] || kind}</dd></div>
+      </dl>
+      {u?.available ? (
+        <p className="notice" role="status"><strong>Version {latest.version} is available.</strong> This server can't update itself from here, so update it like this{u.repo ? <> (<a href={`https://github.com/${u.repo}/blob/main/CHANGELOG.md`} target="_blank" rel="noreferrer">what's new</a>)</> : ''}:</p>
+      ) : (
+        <p className="muted small">{latest.version && !latest.error ? "You're on the newest version. " : ''}When a new version comes out it shows here and on the bell. This server can't update itself from here; update it like this:</p>
+      )}
+      <HowToUpdate kind={kind} />
+      <details>
+        <summary>Updates by themselves instead</summary>
+        <p className="muted small">On a Proxmox container made with <code>scripts/proxmox/mileage-lxc-from-dokploy.sh</code>, the updater installs new versions by itself at a quiet time, with Update now and Go back to this version on this page. To add it to such a container: <code>mileage-lxc-from-dokploy.sh --add-updater</code>.{kind === 'dokploy' ? ' In Dokploy, Auto Deploy does something similar: every push to the branch deploys by itself.' : ''}</p>
+      </details>
+    </section>
+  );
+}
+
 function Updates({ u: loaded, version, onChange }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -334,14 +426,7 @@ function Updates({ u: loaded, version, onChange }) {
     }
   }, [u, working, restarting, following, track, setTrack, onChange]);
 
-  if (!u?.present) {
-    return (
-      <section className="panel">
-        <h2 className="panel-title">Updates</h2>
-        <p className="muted small">This server has no updater, so update it the way it was installed: Dokploy redeploys from GitHub; a Proxmox container made by the script can have the updater added with <code>mileage-lxc-from-dokploy.sh --add-updater</code>.</p>
-      </section>
-    );
-  }
+  if (!u?.present) return <ManualUpdates u={u} version={version} onChange={onChange} />;
 
   async function ask(action, body, follow) {
     setBusy(true);

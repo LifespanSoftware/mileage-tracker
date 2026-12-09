@@ -10,6 +10,7 @@ import { mailConfigured, appUrl, sendMail } from './mail.js';
 import { maintenanceOn, maintenanceMessage, feature, features } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
+import { readReceipt, receiptAiReady } from './ai.js';
 import {
   authenticate, authenticateAdmin, hashPassword, verifyPassword, signToken, publicUser, DUMMY_HASH, startSession, SESSION_DAYS,
 } from './auth.js';
@@ -147,7 +148,7 @@ api.post('/api/auth/reset', async ({ body, ip }) => {
   return { ok: true, invite, username: invite ? user.username : undefined };
 });
 
-api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)), features: features() }));
+api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)), features: { ...features(), receiptAi: await receiptAiReady({ wait: false }) } }));
 
 api.put('/api/auth/me', async (req) => {
   const me = await authenticate(req);
@@ -685,6 +686,19 @@ api.put('/api/files/:id', async (req) => {
     if (ex[0]?.user_id !== me.id) throw new HttpError(409, 'File id already in use');
   }
   return { ok: true, id };
+});
+
+// "Read it with AI" on the receipt review sheet: the photo goes to Claude through the Knowledge Bank, and only
+// the fields come back. Nothing is stored.
+api.post('/api/receipts/read-ai', async (req) => {
+  const me = await authenticate(req);
+  if (!feature('receiptScan') || !feature('receiptAi')) throw new HttpError(403, 'Reading receipts with AI is switched off');
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!req.rawBody?.length) throw new HttpError(400, 'Send the receipt photo');
+  if ((await hit(`receipt-ai:${me.id}`, 60 * 60 * 1000)) > 30) throw new HttpError(429, 'You have asked the AI to read a lot of receipts this hour. Try again later.');
+  const out = await readReceipt(req.rawBody, mime);
+  await audit(me, 'receipt.read_ai', { ip: req.ip });
+  return out;
 });
 
 api.get('/api/files/:id', async (req, res) => {

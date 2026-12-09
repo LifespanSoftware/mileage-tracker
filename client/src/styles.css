@@ -446,3 +446,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .update-settings .choice input { margin-top: 3px; width: auto; }
 .update-settings label input[type=time], .update-settings details input { margin-left: 6px; width: auto; }
 .update-settings details summary { cursor: pointer; }
+.how-to { padding-left: 20px; display: grid; gap: 8px; margin: 6px 0 12px; }
+.commands { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.commands .stack { flex: 1; margin: 0; }
+.ai-read { display: grid; gap: 4px; margin: 8px 0; }

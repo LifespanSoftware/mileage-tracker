@@ -76,6 +76,25 @@ export async function uploadFile(id, blob, mime) {
   }
 }
 
+/** "Read it with AI": send a receipt to Claude through the Knowledge Bank; only the fields come back. */
+export async function readReceiptWithAi(blob) {
+  let res;
+  try {
+    res = await fetch('/api/receipts/read-ai', {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'image/jpeg', Authorization: `Bearer ${session.token}` },
+      body: blob,
+    });
+  } catch {
+    throw new OfflineError();
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (res.status === 401) listeners.forEach((fn) => fn());
+  if (!res.ok) throw new ApiError(res.status, data?.error || `The AI couldn't read it (${res.status})`);
+  return data;
+}
+
 export async function fetchFile(id) {
   let res;
   try {

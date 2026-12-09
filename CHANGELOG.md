@@ -34,6 +34,29 @@ and this project follows [Semantic Versioning](https://semver.org/).
   or don't check), with time pickers for the quiet time and the branch
   tucked under Advanced. A change shows in the panel straight away.
 
+### Added
+
+- Updates on Docker and Dokploy. Without the updater, the Updates panel on
+  the Status page no longer shows buttons that can't work. It shows the
+  version running and the newest on GitHub (checked every six hours, or with
+  Check now), how the app is installed, and the steps to update it that way:
+  press Deploy in Dokploy, or run `git pull` and `docker compose up -d
+  --build`, with a Copy button. The bell and Needs attention say when a new
+  version is out.
+
+- Knowledge Bank. Settings, Site settings has a Knowledge Bank section for
+  the bank's address and this app's hub key, with a Test button. When set,
+  the bank is told when an admin approves or rejects something Claude asked
+  for or marks a suggestion added, and the Claude connector has a
+  `remember` tool for lasting lessons. Needs attention says when the bank
+  stops answering.
+- Read it with AI. When the Knowledge Bank has Claude ready, the receipt
+  review sheet has a "Read it with AI" button: the photo is sent through the
+  bank to Claude, which reads the date, amount, litres and retailer. What it
+  reads is marked "Read by AI". The photo leaves the phone only when the
+  button is pressed. It can be switched off with the "Read receipts with AI"
+  feature.
+
 ### Try it
 
 - Fuel, Scan receipt with a photo of a fuel receipt taken at a slight angle on a table: the date, amount, litres and retailer are filled in
@@ -41,6 +64,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - A field the scanner couldn't read says "Couldn't read this"
 - Settings, Status, Updates: Change, set the quiet time, Save: the panel shows the new times at once
 - Site settings no longer has the update settings, only a link to Status
+- On a Docker or Dokploy install, Settings, Status, Updates shows the newest version on GitHub and the steps to update, with no Update button
+- Settings, Site settings, Knowledge Bank: enter the address and hub key, then Test the Knowledge Bank: it names this app and says whether AI is available
+- Fuel, Scan receipt, then Read it with AI on the review sheet: the fields are marked "Read by AI"
+- Reject a change Claude asked for: the Knowledge Bank shows the feedback
+- Settings, Features: switch "Read receipts with AI" off: the button no longer shows
 
 ## [1.2.5] - 2026-12-02
 

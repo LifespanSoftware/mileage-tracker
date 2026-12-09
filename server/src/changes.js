@@ -1,5 +1,6 @@
 // Changes Claude can ask for through the connector. Each kind checks the request against the current
 // state and writes the summary an admin reads; nothing is applied until an admin approves it in the app.
+import { feedback } from './knowledgebank.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { audit } from './audit.js';
@@ -19,7 +20,7 @@ export const KINDS = {
     async prepare() {
       const { updateStatus } = await import('./updates.js');
       const u = await updateStatus();
-      if (!u.present) throw bad("This server doesn't have the updater");
+      if (!u.present) throw bad(`This server can't update itself. ${u.howTo}`);
       if (!u.available) throw bad(`There is no newer version to install (running ${u.current?.version || 'unknown'})`);
       return { params: { version: u.latest.version }, summary: `Update the app from ${u.current?.version || 'its current version'} to ${u.latest.version}. A database backup is taken first; it goes back by itself if the new version doesn't start` };
     },
@@ -143,6 +144,8 @@ export async function decideChange(id, approve, admin, ip) {
     [Number(id) || 0, approve ? 'applying' : 'rejected', admin.username]);
   const request = rows[0];
   if (!request) throw new HttpError(404, 'That request has already been decided');
+  // Teach the Knowledge Bank what the owner says yes and no to.
+  feedback(`Claude asked Mileage Tracker to: ${request.summary}${request.reason ? `. Its reason: ${request.reason}` : ''}`, approve, { topic: 'claude requests' });
   if (!approve) {
     await audit(admin, 'change.reject', { target: request.summary, ip });
     return { ...request };

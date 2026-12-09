@@ -20,6 +20,8 @@ const FIELD = {
     choices: [['', 'Default'], ['local', 'Server folder'], ['s3', 'S3 bucket'], ['smb', 'SMB share'], ['both', 'Server folder and S3 bucket'],
       ['local,smb', 'Server folder and SMB share'], ['s3,smb', 'S3 bucket and SMB share'], ['local,s3,smb', 'All three']],
   },
+  KNOWLEDGE_BANK_URL: { label: 'Address', hint: "The bank's own address, like https://bank.example.com", type: 'url' },
+  KNOWLEDGE_BANK_KEY: { label: 'Hub key', hint: "From the bank's admin page: Apps, Issue hub key" },
   SMB_SHARE: { label: 'Share', hint: 'Like //nas.local/backups or //192.168.1.20/backups' },
   SMB_FOLDER: { label: 'Folder on the share', hint: 'Default mileage-tracker. Made if it is not there' },
   SMB_USER: { label: 'User name', hint: 'Leave empty to connect as a guest' },
@@ -37,6 +39,30 @@ const FIELD = {
 };
 
 const SOURCE = { app: 'Saved here', environment: 'From the server\'s environment', unreadable: "Saved, but can't be read: enter it again" };
+
+/** Ask the bank whether the address and hub key work, and what AI this app may use. */
+function TestKnowledgeBank({ configured }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  async function test() {
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await api('POST', '/admin/settings/test-knowledge-bank');
+      setResult({ ok: true, text: `Connected${r.app?.name ? ` as ${r.app.name}` : ''}. ${r.anthropic ? 'Claude is available, so receipts can be read with AI.' : r.ai ? `AI providers ready: ${r.providers.join(', ') || 'none'}. Claude isn't one of them, so receipts can't be read with AI yet.` : 'AI is switched off for this app in the bank.'}` });
+    } catch (e) {
+      setResult({ ok: false, text: errText(e) });
+      toast(errText(e), 'error');
+    } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test the Knowledge Bank'}</button>
+      {result && <p className={`small ${result.ok ? '' : 'warn-text'}`} role="status">{result.text}</p>}
+    </>
+  );
+}
 
 /** One section of settings, saved together. */
 function SettingsForm({ title, intro, names, data, onSaved, children }) {
@@ -205,6 +231,10 @@ export function SiteSettingsScreen({ me, back }) {
           <SettingsForm title="SMB share" names={['SMB_SHARE', 'SMB_FOLDER', 'SMB_USER', 'SMB_PASSWORD', 'SMB_DOMAIN']} data={data} onSaved={saved}
             intro="A Windows shared folder, a NAS or a Samba server as a place for backups. Choose it under Back up to, above. Save, then test.">
             <TestSmb configured={data.smb?.configured} />
+          </SettingsForm>
+          <SettingsForm title="Knowledge Bank" names={['KNOWLEDGE_BANK_URL', 'KNOWLEDGE_BANK_KEY']} data={data} onSaved={saved}
+            intro="Your Knowledge Bank: the one place for your AI keys and for what your apps learn about how you work. With it set up, Claude can read a receipt photo when the scanner on the phone needs help (through the bank's hub key; this app holds no AI key), and the bank learns from what you approve or turn down in the Claude connector. Save, then test.">
+            <TestKnowledgeBank configured={!!data.knowledgeBank?.configured} />
           </SettingsForm>
           {data.updater && (
             <section className="panel">

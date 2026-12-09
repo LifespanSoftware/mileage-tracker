@@ -50,7 +50,7 @@ async function handle(req, res) {
     if (!m) throw new HttpError(404, 'Not found');
     if (m.methodNotAllowed) throw new HttpError(405, 'Method not allowed');
     const ctx = { method: req.method, headers: req.headers, params: m.params, ip: clientIp(req), url };
-    if (req.method === 'PUT' && pathname.startsWith('/api/files/')) {
+    if ((req.method === 'PUT' && pathname.startsWith('/api/files/')) || (req.method === 'POST' && pathname === '/api/receipts/read-ai')) {
       ctx.body = {};
       ctx.rawBody = await readRaw(req, MAX_FILE_BYTES);
     } else {

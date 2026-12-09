@@ -28,12 +28,19 @@ and this project follows [Semantic Versioning](https://semver.org/).
   the price per litre.
 - The review sheet says what the scanner did to the photo, explains any
   figure it worked out, and marks the ones it couldn't read.
+- When and how updates install is now changed on the Status page, with
+  Change in the Updates panel, instead of on Site settings. It asks plainly
+  how new versions should install (by themselves at a quiet time, tell me,
+  or don't check), with time pickers for the quiet time and the branch
+  tucked under Advanced. A change shows in the panel straight away.
 
 ### Try it
 
 - Fuel, Scan receipt with a photo of a fuel receipt taken at a slight angle on a table: the date, amount, litres and retailer are filled in
 - The review sheet says "Before reading it, the scanner found the receipt in the photo"
 - A field the scanner couldn't read says "Couldn't read this"
+- Settings, Status, Updates: Change, set the quiet time, Save: the panel shows the new times at once
+- Site settings no longer has the update settings, only a link to Status
 
 ## [1.2.5] - 2026-12-02
 

@@ -94,7 +94,7 @@ export function StatusScreen({ back }) {
 
 // ───────────────────────── Updates ─────────────────────────
 
-const MODE = { off: "Off: it doesn't check", notify: 'Tells you about new versions', auto: 'Installs new versions itself' };
+const MODE = { off: "Not checked for", notify: 'You are told, and you update', auto: 'Install by themselves' };
 
 // An update or go-back this browser is following, kept across the reload onto the new version.
 const TRACK_KEY = 'mt.update';
@@ -208,12 +208,82 @@ function SafeMoment({ u }) {
   );
 }
 
+// When and how updates install. Saved as site settings (UPDATE_*), which the updater reads.
+const HOW = [
+  ['auto', 'By themselves, at a quiet time', 'Recommended. Only when it is safe: see below.'],
+  ['notify', "Tell me, and I'll update", 'New versions show here and on the bell; you press Update.'],
+  ['off', "Don't check for new versions", ''],
+];
+const addHours = (t, h) => { const [hh, mm] = t.split(':').map(Number); return `${String((hh + h) % 24).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; };
+
+function UpdateSettings({ onClose, onSaved }) {
+  const toast = useToast();
+  const [start, setStart] = useState(null);
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('GET', '/admin/settings').then((d) => {
+      const f = Object.fromEntries(d.fields.map((x) => [x.name, x.value || '']));
+      const time = f.UPDATE_TIME || '03:30';
+      const init = { UPDATE_MODE: f.UPDATE_MODE || 'auto', UPDATE_TIME: time, UPDATE_UNTIL: f.UPDATE_UNTIL || addHours(time, 2), UPDATE_BRANCH: f.UPDATE_BRANCH || 'main' };
+      setStart(init); setV(init);
+    }).catch((e) => { toast(errText(e), 'error'); onClose(); });
+  }, [toast, onClose]);
+  if (!v) return <p className="muted small">Loading…</p>;
+  const set = (n) => (e) => setV({ ...v, [n]: e.target.value });
+
+  async function save(e) {
+    e.preventDefault();
+    const values = {};
+    for (const n of Object.keys(v)) if (v[n] !== start[n]) values[n] = v[n];
+    if (!Object.keys(values).length) { onClose(); return; }
+    setBusy(true);
+    try {
+      await api('PUT', '/admin/settings', { values });
+      toast('Saved');
+      onSaved();
+    } catch (err) { toast(errText(err), 'error'); } finally { setBusy(false); }
+  }
+
+  return (
+    <form className="update-settings" onSubmit={save} noValidate>
+      <fieldset>
+        <legend>New versions install</legend>
+        {HOW.map(([value, label, hint]) => (
+          <label key={value} className="choice">
+            <input type="radio" name="update-mode" value={value} checked={v.UPDATE_MODE === value} onChange={set('UPDATE_MODE')} />
+            <span>{label}{hint && <span className="muted small"> {hint}</span>}</span>
+          </label>
+        ))}
+      </fieldset>
+      {v.UPDATE_MODE === 'auto' && (
+        <div className="btn-row wrap">
+          <label>Quiet time from <input type="time" value={v.UPDATE_TIME} onChange={set('UPDATE_TIME')} required /></label>
+          <label>to <input type="time" value={v.UPDATE_UNTIL} onChange={set('UPDATE_UNTIL')} required /></label>
+        </div>
+      )}
+      {v.UPDATE_MODE === 'auto' && <p className="muted small">In the server's time zone. It can run past midnight, like 23:00 to 01:00.</p>}
+      <details>
+        <summary>Advanced</summary>
+        <label>Branch on GitHub <input value={v.UPDATE_BRANCH} onChange={set('UPDATE_BRANCH')} autoCapitalize="none" spellCheck={false} /></label>
+        <p className="muted small">Leave this as main unless you're testing another branch.</p>
+      </details>
+      <div className="btn-row">
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="btn btn-quiet btn-small" disabled={busy} onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function Updates({ u: loaded, version, onChange }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(loaded);
   const [track, setTrackState] = useState(readTrack);
   const [restarting, setRestarting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const closeEditing = useCallback(() => setEditing(false), []);
   useEffect(() => { setLive(loaded); }, [loaded]);
   const setTrack = useCallback((t) => { writeTrack(t); setTrackState(t); }, []);
   const u = live;
@@ -316,7 +386,13 @@ function Updates({ u: loaded, version, onChange }) {
             {u.latest?.checkedAt && <span className="muted small"> · checked {when(u.latest.checkedAt)}</span>}
           </dd>
         </div>
-        <div><dt>Mode</dt><dd>{MODE[u.mode] || u.mode}{u.mode === 'auto' ? `, at ${u.time}` : ''} · <a href="#site-settings">change</a></dd></div>
+        <div>
+          <dt>New versions</dt>
+          <dd>
+            {MODE[u.mode] || u.mode}{u.mode === 'auto' ? `, ${u.window?.until ? `${u.window.from || u.time} to ${u.window.until}` : `from ${u.time}`}` : ''}
+            {!editing && <> · <button type="button" className="link-button" onClick={() => setEditing(true)}>Change</button></>}
+          </dd>
+        </div>
         <div>
           <dt>GitHub access</dt>
           <dd>
@@ -328,6 +404,7 @@ function Updates({ u: loaded, version, onChange }) {
           <div><dt>Last update</dt><dd className={u.lastUpdate.ok ? '' : 'warn-text'}>{u.lastUpdate.message} <span className="muted small">({when(u.lastUpdate.at)}{u.lastUpdate.by ? `, ${u.lastUpdate.by}` : ''})</span></dd></div>
         )}
       </dl>
+      {editing && <UpdateSettings onClose={closeEditing} onSaved={() => { setEditing(false); onChange(); }} />}
       {u.mode === 'auto' && <SafeMoment u={u} />}
       {u.held && u.available && <p className="notice small">Automatic updates are leaving version {u.latest.version} alone because you went back from it. They start again when a newer version comes out, or install it now below.</p>}
       {u.available && !working && !following && (

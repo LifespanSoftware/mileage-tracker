@@ -7,6 +7,34 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-09
+
+### Changed
+
+- The receipt scanner reads much more of a fuel receipt. Before reading, it
+  finds the receipt in the photo and crops away the table around it, evens
+  out shadows and uneven light, turns it black and white, straightens it if
+  it was photographed at an angle, and enlarges small print. It reads the
+  original photo rather than the smaller copy kept for the receipt, and
+  reads it up to three ways, stopping as soon as it has everything.
+- It understands more receipt layouts: "Volume", "Qty" and "Litres" before
+  or after the number, prices per litre as pence or pounds ("149.9p/L",
+  "£1.429/L", "PPL"), dates like "12-Oct-2026" and "02NOV26", the amount on
+  the line after TOTAL, and common misreadings such as O for 0.
+- It checks the numbers against each other: litres times the price per
+  litre should match the money paid for fuel. A misread litres figure is
+  worked out again, and a total that includes a shop item is still found.
+  When the receipt shows no litres, they are worked out from the amount and
+  the price per litre.
+- The review sheet says what the scanner did to the photo, explains any
+  figure it worked out, and marks the ones it couldn't read.
+
+### Try it
+
+- Fuel, Scan receipt with a photo of a fuel receipt taken at a slight angle on a table: the date, amount, litres and retailer are filled in
+- The review sheet says "Before reading it, the scanner found the receipt in the photo"
+- A field the scanner couldn't read says "Couldn't read this"
+
 ## [1.2.5] - 2026-12-02
 
 ### Added

@@ -144,13 +144,17 @@ try {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const iso = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const photo = await receiptPhoto(`${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`);
+  // Fuel closes on the 7th and mileage on the 9th, so on the 8th and 9th fuel bought today is on next month's
+  // report. Date the receipt the 7th then, so it's on this period's report with today's journeys.
+  const fuelDay = [8, 9].includes(now.getDate()) ? 7 : now.getDate();
+  const fuelIso = `${iso.slice(0, 8)}${pad(fuelDay)}`;
+  const photo = await receiptPhoto(`${pad(fuelDay)}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`);
   await tab(page, 'Fuel');
   await page.getByRole('button', { name: 'Add fuel' }).click();
   const fuelForm = page.locator('dialog[open]').first();
   await fuelForm.locator('input[type=file][accept="image/*"]:not([capture])').setInputFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: photo });
   await page.getByRole('heading', { name: 'Review scanned receipt' }).waitFor({ timeout: 90000 });
-  assert.equal(await page.getByLabel('Purchase date').inputValue(), iso);
+  assert.equal(await page.getByLabel('Purchase date').inputValue(), fuelIso);
   assert.equal(await page.getByLabel('Amount paid (£)').inputValue(), '59.19');
   assert.equal(await page.getByLabel('Litres').last().inputValue(), '42.31');
   assert.equal(await page.getByLabel('Retailer').inputValue(), 'TESCO EXTRA');
@@ -178,7 +182,7 @@ try {
     `${iso},${FOCUS},"Site visit, Newport",41250,41292.5,42.5,45,Rate period,19.13`,
   ]);
   csv = await download('Fuel (CSV)');
-  assert.equal(csv.data.toString().trim().split('\r\n')[1], `${iso},${VAN},TESCO EXTRA,42.31,139.9,,1,59.19`);
+  assert.equal(csv.data.toString().trim().split('\r\n')[1], `${fuelIso},${VAN},TESCO EXTRA,42.31,139.9,,1,59.19`);
 
   await page.getByLabel('Vehicle').selectOption({ label: FOCUS });
   assert.equal(await total('Business miles'), '42.5');

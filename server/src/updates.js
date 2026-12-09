@@ -12,15 +12,28 @@ const DIR = process.env.UPDATE_DIR || '/updates';
 export const updaterPresent = () => fs.existsSync(path.join(DIR, 'status.json'));
 
 /** Copy the update settings from Site settings to where the updater reads them. */
+function updateSettings() {
+  const clean = (v, re, d) => (re.test(String(v ?? '')) ? String(v) : d);
+  const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return {
+    mode: clean(setting('UPDATE_MODE'), /^(off|notify|auto)$/, 'auto'),
+    time: clean(setting('UPDATE_TIME'), TIME, '03:30'),
+    until: clean(setting('UPDATE_UNTIL'), TIME, ''),
+    branch: clean(setting('UPDATE_BRANCH'), /^[A-Za-z0-9._/-]+$/, 'main'),
+  };
+}
+
+/** The end of the automatic update window: UPDATE_UNTIL, or two hours after the start (as the updater does). */
+function untilTime({ time, until }) {
+  if (until && until !== time) return until;
+  const [h, m] = time.split(':').map(Number);
+  return `${String((h + 2) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export async function writeUpdateConfig() {
   if (!fs.existsSync(DIR)) return;
-  const clean = (v, re, d) => (re.test(String(v ?? '')) ? String(v) : d);
-  const body = [
-    `UPDATE_MODE=${clean(setting('UPDATE_MODE'), /^(off|notify|auto)$/, 'auto')}`,
-    `UPDATE_TIME=${clean(setting('UPDATE_TIME'), /^([01]\d|2[0-3]):[0-5]\d$/, '03:30')}`,
-    `UPDATE_UNTIL=${clean(setting('UPDATE_UNTIL'), /^([01]\d|2[0-3]):[0-5]\d$/, '')}`,
-    `UPDATE_BRANCH=${clean(setting('UPDATE_BRANCH'), /^[A-Za-z0-9._/-]+$/, 'main')}`,
-  ].join('\n');
+  const u = updateSettings();
+  const body = [`UPDATE_MODE=${u.mode}`, `UPDATE_TIME=${u.time}`, `UPDATE_UNTIL=${u.until}`, `UPDATE_BRANCH=${u.branch}`].join('\n');
   try {
     await fsp.writeFile(path.join(DIR, '.config.tmp'), `${body}\n`);
     await fsp.rename(path.join(DIR, '.config.tmp'), path.join(DIR, 'config.env'));
@@ -92,7 +105,9 @@ export async function updateStatus() {
   } catch { /* no request */ }
   // The updater writes its status at least every two minutes.
   const quiet = status.updatedAt && Date.now() - Date.parse(status.updatedAt) > 15 * 60 * 1000;
-  return { present: true, ...status, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
+  // Mode and window as saved, not as the updater last read them: a change shows at once.
+  const saved = updateSettings();
+  return { present: true, ...status, mode: saved.mode, time: saved.time, window: { from: saved.time, until: untilTime(saved) }, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
 }
 
 /**

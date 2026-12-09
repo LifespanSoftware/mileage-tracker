@@ -438,3 +438,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .safe-checks li.is-wait::before { content: '…'; color: var(--muted); }
 .safe-checks li.is-bad::before { content: '✕'; color: var(--red); }
 .safe-checks li.is-unknown::before { content: '?'; color: var(--muted); }
+.link-button { background: none; border: 0; padding: 0; font: inherit; color: var(--blue); text-decoration: underline; cursor: pointer; }
+.update-settings { border: 1px solid var(--rule); border-radius: var(--radius-field); padding: 12px 14px; margin: 4px 0 12px; display: grid; gap: 10px; }
+.update-settings fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.update-settings legend { font-weight: 600; margin-bottom: 4px; }
+.update-settings .choice { display: flex; gap: 10px; align-items: flex-start; }
+.update-settings .choice input { margin-top: 3px; width: auto; }
+.update-settings label input[type=time], .update-settings details input { margin-left: 6px; width: auto; }
+.update-settings details summary { cursor: pointer; }

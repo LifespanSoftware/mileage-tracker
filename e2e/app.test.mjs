@@ -648,6 +648,13 @@ try {
   await safe.locator('.safe-checks li.is-ok').filter({ hasText: "GitHub's checks passed on 9.9.9" }).waitFor();
   await safe.locator('.safe-checks li.is-wait').filter({ hasText: /^Someone changed something/ }).waitFor();
   step('automatic updates show their window and what they are waiting for');
+  await updates.getByRole('button', { name: 'Change' }).click();
+  await updates.getByLabel('Quiet time from').fill('02:15');
+  await updates.getByLabel('to', { exact: true }).fill('04:45');
+  await updates.getByRole('button', { name: 'Save' }).click();
+  await safe.getByText('Automatic updates install between 02:15 and 04:45', { exact: false }).waitFor();
+  assert.match(fs.readFileSync(`${process.env.UPDATE_DIR}/config.env`, 'utf8'), /UPDATE_TIME=02:15\nUPDATE_UNTIL=04:45/);
+  step('the update times are changed in the Updates panel');
   tablet.once('dialog', (d) => d.accept());
   await updates.getByRole('button', { name: 'Update to 9.9.9' }).click();
   await updates.getByText('Waiting for the updater on the container to start').waitFor();

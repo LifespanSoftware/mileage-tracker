@@ -111,9 +111,9 @@ export function FuelForm({ purchase, onDone }) {
       const ids = await addReceipts([file]);
       if (controller.signal.aborted) return;
       setReceiptIds(cur => [...cur, ...ids]);
-      const blob = await getReceiptBlob(ids[0]);
+      // Read the photo as taken: the copy kept as the receipt is smaller, and small print needs every pixel.
       const { scanReceipt } = await import('../receipt-scan.js');
-      const result = await scanReceipt(blob, setScanStatus, controller.signal);
+      const result = await scanReceipt(file.type.startsWith('image/') ? file : await getReceiptBlob(ids[0]), setScanStatus, controller.signal);
       if (!controller.signal.aborted) setScanResult(result);
     } catch (err) {
       if (!controller.signal.aborted) toast(`Could not read receipt: ${err.message}. You can enter details manually; any attached receipt is kept.`, 'error');
@@ -261,7 +261,8 @@ export function FuelForm({ purchase, onDone }) {
       <Sheet open={!!scanResult} onClose={() => setScanResult(null)} title="Review scanned receipt">
         {scanResult && <>
           <p className="notice">Check these suggestions against your receipt. Blank fields will leave your existing input unchanged. Using suggestions replaces matching fields; nothing is saved until you press Save fuel.</p>
-          {['date', 'amount', 'litres', 'description'].map(key => <Field key={key} label={{date:'Purchase date',amount:'Amount paid (£)',litres:'Litres',description:'Retailer'}[key]}>
+          {scanResult.notes?.length > 0 && <p className="muted small">Before reading it, the scanner {scanResult.notes.join(', ')}.</p>}
+          {['date', 'amount', 'litres', 'description'].map(key => <Field key={key} label={{date:'Purchase date',amount:'Amount paid (£)',litres:'Litres',description:'Retailer'}[key]} hint={scanResult.hints?.[key] || (scanResult.fields[key] ? '' : "Couldn't read this")}>
             {id => <input id={id} type={key === 'date' ? 'date' : 'text'} value={scanResult.fields[key]} onChange={e => { const value = e.target.value; setScanResult(cur => ({ ...cur, fields: { ...cur.fields, [key]: value } })); }} />}
           </Field>)}
           <details><summary>Read receipt text</summary><pre style={{whiteSpace:'pre-wrap'}}>{scanResult.text}</pre></details>

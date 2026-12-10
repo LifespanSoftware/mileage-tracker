@@ -32,6 +32,30 @@ export const KINDS = {
     },
   },
 
+  go_back_version: {
+    async prepare({ version }) {
+      const { updateStatus } = await import('./updates.js');
+      const u = await updateStatus();
+      if (!u.present) throw bad(`This server can't go back to another version by itself. ${u.howTo}`);
+      const kept = u.versions || [];
+      const v = kept.find((x) => x.version === String(version ?? '').trim().replace(/^v/, ''));
+      if (!v) throw bad(`Version ${version} isn't kept on the server. Kept: ${kept.map((x) => x.version).join(', ') || 'none yet'}`);
+      if (v.current) throw bad(`Version ${v.version} is already running`);
+      if (!v.readsDatabase) throw bad(`Version ${v.version} can't read the database as it is now (a newer version changed it), so it can't be gone back to`);
+      const running = kept.find((x) => x.current)?.version || u.current?.version || 'the current version';
+      return {
+        params: { version: v.version, tag: v.tag },
+        summary: `Go back from ${running} to version ${v.version}. Only the app changes: journeys, fuel, receipts and settings stay as they are, after a database backup. Automatic updates are held until an admin resumes them`,
+      };
+    },
+    async apply({ version, tag }, admin, ip) {
+      const { requestUpdate } = await import('./updates.js');
+      await requestUpdate('goback', `${admin.username} (asked for by Claude)`, tag);
+      await audit(admin, 'update.goback', { target: version, ip });
+      return `Going back to ${version} started; see the Status page for how it's going`;
+    },
+  },
+
   set_feature_flag: {
     async prepare({ feature: name, on }) {
       const { FEATURES, feature } = await import('./settings.js');

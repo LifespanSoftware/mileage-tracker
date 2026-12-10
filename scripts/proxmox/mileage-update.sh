@@ -11,6 +11,7 @@
 #   mileage-update update         install the newest version now
 #   mileage-update versions       list the versions kept on the container, to go back to
 #   mileage-update goback TAG     go back (or forward) to a kept version: TAG is the first column of versions
+#   mileage-update resume         start automatic updates again after going back (going back holds them)
 #   mileage-update status         show what the app sees
 #   mileage-update safe           say whether now is a safe moment for an automatic update, and if not why
 #   mileage-update                what the timer runs every two minutes, and the moment the app asks: answer
@@ -22,7 +23,8 @@
 #                UPDATE_TIME and UPDATE_UNTIL (the window for automatic updates), UPDATE_BRANCH
 #   ready.txt    written by the app every minute: "at=<epoch seconds>" and a "wait=<reason>" line for each
 #                reason not to update now (a backup or job running, someone using the app, the last backup failed)
-#   request      written by the app: "action=check", "action=install" or "action=goback" with "tag=...", and who asked
+#   request      written by the app: "action=check", "action=install", "action=goback" with "tag=..." or
+#                "action=resume", and who asked
 #   status.json  written here: versions, what's available, the kept versions, how the last check and update
 #                went, the steps of an update while it runs, GitHub's checks on the new version, and what an
 #                automatic update is waiting for
@@ -34,7 +36,10 @@
 #
 # Each version installed is kept as a Docker image (mileage-tracker:keep-<commit>), the newest few of them,
 # so the app can go back to one. Going back changes the app only: the data stays as it is (the database
-# only ever gains tables and columns, so an older version still runs on it), after a backup of it.
+# only ever gains tables and columns, so an older version still runs on it), after a backup of it. A release
+# that changes the database so older versions can't read it raises "databaseFormat" in server/package.json;
+# the app reports the database's format on /api/health, and a kept version older than that is refused.
+# Going back to anything but the newest version holds automatic updates until an admin resumes them.
 set -euo pipefail
 
 # (The MU_* variables only exist so the tests can run it somewhere else.)
@@ -52,7 +57,7 @@ UNITS=${MU_UNITS:-/etc/systemd/system}
 PRE=$APP/pre-update
 IMAGE=mileage-tracker
 KEEP_VERSIONS=${MU_KEEP_VERSIONS:-3}   # versions kept to go back to, as well as the one running
-VERSIONS=$STATE/.versions             # one per line, newest first: tag, version, commit, installed at (tabs)
+VERSIONS=$STATE/.versions             # one per line, newest first: tag, version, commit, installed at, database format (tabs)
 WAIT_TRIES=${MU_WAIT_TRIES:-60}         # times 3 seconds: how long a new version has to start
 REPO_DEFAULT=https://github.com/LifespanSoftware/mileage-tracker.git
 CHECK_EVERY=$((6 * 3600))
@@ -89,13 +94,13 @@ write_status() { # write_status STATE
     printf '"window":{"from":%s,"until":%s},"ci":{"sha":%s,"state":%s,"detail":%s},' "$(json "$(update_time)")" "$(json "$(until_time)")" \
       "$(json "$(recall ci_sha)")" "$(json "$(recall ci_state)")" "$(json "$(recall ci_detail)")"
     printf '"autoWait":%s,' "$(auto_wait_json)"
-    printf '"versions":%s,"held":%s,"progress":%s,' "$(versions_json)" \
-      "$( [[ -n $(recall hold_sha) && $(recall hold_sha) == "$(recall latest_sha)" ]] && echo true || echo false)" \
+    printf '"versions":%s,"held":%s,"hold":%s,"database":%s,"progress":%s,' "$(versions_json)" \
+      "$( [[ -n $(recall hold_at) ]] && echo true || echo false)" "$(hold_json)" "$(db_format)" \
       "$(if [[ $1 == installing ]]; then progress_json; else echo null; fi)"
     printf '"mode":%s,"time":%s,"branch":%s,"repo":%s,"token":%s,"auth":%s,"deployKey":%s,"updater":%s}\n' \
       "$(json "$(mode)")" "$(json "$(update_time)")" "$(json "$(branch)")" "$(json "$(repo)")" \
       "$( [[ -s $TOKEN_FILE ]] && echo true || echo false)" "$(json "$(auth_kind)")" \
-      "$(json "$(cat "$KEY_FILE.pub" 2>/dev/null || true)")" "$(json "4")"
+      "$(json "$(cat "$KEY_FILE.pub" 2>/dev/null || true)")" "$(json "5")"
   } >"$tmp"
   chmod 644 "$tmp"
   mv "$tmp" "$STATE/status.json"
@@ -120,6 +125,16 @@ in_window() {
 branch() { local b; b=$(get "$STATE/config.env" UPDATE_BRANCH); [[ $b =~ ^[A-Za-z0-9._/-]+$ ]] && echo "$b" || echo main; }
 repo() { local r; r=$(recall repo); echo "${r:-$REPO_DEFAULT}"; }
 port() { local p; p=$(get "$APP/.env" APP_PORT); echo "${p:-3000}"; }
+hold_json() {
+  [[ -n $(recall hold_at) ]] || { echo null; return; }
+  printf '{"at":%s,"by":%s,"from":%s,"to":%s}' "$(json "$(recall hold_at)")" "$(json "$(recall hold_by)")" \
+    "$(json "$(recall hold_from)")" "$(json "$(recall hold_to)")"
+}
+hold_clear() { rm -f "$STATE"/.hold_at "$STATE"/.hold_by "$STATE"/.hold_from "$STATE"/.hold_to "$STATE"/.hold_sha; }
+# The database's format, as the running app reports it (1 when it doesn't say).
+db_format() { local f; f=$(curl -fsS --max-time 5 "http://127.0.0.1:$(port)/api/health" 2>/dev/null | sed -n 's/.*"database":\([0-9]*\).*/\1/p'); echo "${f:-1}"; }
+# The database format a version's source writes (1 when its package.json doesn't say).
+src_format() { local f; f=$(sed -n 's/.*"databaseFormat": *\([0-9]*\).*/\1/p' "$SRC/server/package.json" 2>/dev/null | head -n1); echo "${f:-1}"; }
 current_version() { curl -fsS --max-time 5 "http://127.0.0.1:$(port)/api/health" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
 update_available() {
   local latest; latest=$(recall latest_sha)
@@ -153,22 +168,22 @@ tag_for() { # tag_for COMMIT VERSION: the image tag a version is kept under
   else echo "keep-$(date +%Y%m%d%H%M%S)"; fi
 }
 versions_json() {
-  local out='' tag ver sha at cur; cur=$(recall current_tag)
+  local out='' tag ver sha at fmt cur; cur=$(recall current_tag)
   if [[ -f $VERSIONS ]]; then
-    while IFS=$'\t' read -r tag ver sha at; do
+    while IFS=$'\t' read -r tag ver sha at fmt; do
       [[ -n $tag ]] || continue
-      out+="${out:+,}$(printf '{"tag":%s,"version":%s,"sha":%s,"installedAt":%s,"current":%s}' "$(json "$tag")" "$(json "$ver")" \
-        "$(json "$sha")" "$(json "$at")" "$( [[ $tag == "$cur" ]] && echo true || echo false)")"
+      out+="${out:+,}$(printf '{"tag":%s,"version":%s,"sha":%s,"installedAt":%s,"database":%s,"current":%s}' "$(json "$tag")" "$(json "$ver")" \
+        "$(json "$sha")" "$(json "$at")" "${fmt:-1}" "$( [[ $tag == "$cur" ]] && echo true || echo false)")"
     done <"$VERSIONS"
   fi
   printf '[%s]' "$out"
 }
 # Add a version to the list (if it isn't there), then drop the oldest beyond KEEP_VERSIONS, never the one
 # running, and delete their images.
-keep_version() { # keep_version TAG VERSION COMMIT INSTALLED_AT
+keep_version() { # keep_version TAG VERSION COMMIT INSTALLED_AT [DATABASE_FORMAT]
   touch "$VERSIONS"
   if ! cut -f1 "$VERSIONS" | grep -qxF "$1"; then
-    { printf '%s\t%s\t%s\t%s\n' "$1" "${2:-unknown}" "$3" "$4"; cat "$VERSIONS"; } >"$VERSIONS.tmp" && mv "$VERSIONS.tmp" "$VERSIONS"
+    { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "${2:-unknown}" "$3" "$4" "${5:-1}"; cat "$VERSIONS"; } >"$VERSIONS.tmp" && mv "$VERSIONS.tmp" "$VERSIONS"
   fi
   local cur n=0 tag rest; cur=$(recall current_tag)
   : >"$VERSIONS.tmp"
@@ -189,7 +204,7 @@ adopt_current() {
   [[ -n $(recall current_tag) ]] && return 0
   docker image inspect "$IMAGE:local" >/dev/null 2>&1 || return 0
   local v sha tag; v=$(current_version); sha=$(recall installed_sha); tag=$(tag_for "$sha" "$v")
-  docker tag "$IMAGE:local" "$IMAGE:$tag" && remember current_tag "$tag" && keep_version "$tag" "$v" "$sha" ""
+  docker tag "$IMAGE:local" "$IMAGE:$tag" && remember current_tag "$tag" && keep_version "$tag" "$v" "$sha" "" "$(db_format)"
 }
 backup_db() { # backup_db NAME: a database backup in $PRE, keeping the newest three
   mkdir -p "$PRE" &&
@@ -369,8 +384,8 @@ do_update() { # do_update WHO
   progress 4
   wait_for "$to" || { rollback "Version $to didn't start in three minutes" "$from" "$tag"; return 1; }
   remember installed_sha "$sha"
-  remember current_tag "$tag"; keep_version "$tag" "$to" "$sha" "$(now)"
-  remember hold_sha ''; remember auto_failed_sha ''; clear_wait
+  remember current_tag "$tag"; keep_version "$tag" "$to" "$sha" "$(now)" "$(src_format)"
+  hold_clear; remember auto_failed_sha ''; clear_wait
   remember last_ok yes; remember last_message "Updated to $to"
   say "Done: running $to" >>"$LOG"
   # The updater keeps itself up to date too.
@@ -380,16 +395,22 @@ do_update() { # do_update WHO
 
 # Go back (or forward again) to a kept version. Only the app changes; the data stays, after a backup.
 do_goback() { # do_goback TAG WHO
-  local tag=$1 by=$2 line ver sha at from
+  local tag=$1 by=$2 line ver sha at fmt from need
   remember last_at "$(now)"; remember last_by "$by"
   if ! line=$(version_line "$tag") || [[ -z $tag ]]; then
     remember last_ok no; remember last_message "That version isn't kept on the container any more."
     write_status idle; return 1
   fi
-  IFS=$'\t' read -r tag ver sha at <<<"$line"
+  IFS=$'\t' read -r tag ver sha at fmt <<<"$line"
   if [[ $tag == "$(recall current_tag)" ]]; then
     remember last_ok yes; remember last_message "Already running $ver."
     write_status idle; return 0
+  fi
+  need=$(db_format)
+  if (( ${fmt:-1} < need )); then
+    remember last_ok no
+    remember last_message "Version $ver can't read the database as it is now (it was changed by a newer version), so the app wasn't changed."
+    write_status idle; return 1
   fi
   from=$(current_version)
   remember last_from "$from"; remember last_to "$ver"
@@ -411,10 +432,11 @@ do_goback() { # do_goback TAG WHO
   progress 3
   wait_for "$ver" || { rollback "Version $ver didn't start in three minutes" "$from"; return 1; }
   remember current_tag "$tag"; remember installed_sha "$sha"
-  # Automatic updates leave the newest version alone after going back from it, until a newer one comes out.
-  if [[ -n $sha && $sha == "$(recall latest_sha)" ]]; then remember hold_sha ''; else remember hold_sha "$(recall latest_sha)"; fi
+  # Going back holds automatic updates until an admin resumes them; going to the newest version doesn't need to.
+  if [[ -n $sha && $sha == "$(recall latest_sha)" ]]; then hold_clear
+  else remember hold_at "$(now)"; remember hold_by "$by"; remember hold_from "$from"; remember hold_to "$ver"; fi
   remember last_ok yes
-  remember last_message "Now running $ver. Your data is as it was; the database backup from just before is in $PRE."
+  remember last_message "Now running $ver. Your data is as it was; the database backup from just before is in $PRE.$( [[ -n $(recall hold_at) ]] && echo ' Automatic updates are held until you resume them.')"
   say "Done: running $ver" >>"$LOG"
   progress_end; write_status idle
 }
@@ -544,10 +566,10 @@ MSG
   fi
 }
 
-# Automatic updates: in the window, at a safe moment. Not a version that was gone back from (until a newer one
-# comes out), nor one that already failed to install by itself. What it waits for is shown in the app.
+# Automatic updates: in the window, at a safe moment. None while held (after going back, until an admin
+# resumes them), nor a version that already failed to install by itself. What it waits for is shown in the app.
 auto_tick() {
-  if ! { [[ $(mode) == auto ]] && update_available && [[ $(recall latest_sha) != "$(recall hold_sha)" && $(recall latest_sha) != "$(recall auto_failed_sha)" ]]; }; then
+  if ! { [[ $(mode) == auto ]] && [[ -z $(recall hold_at) ]] && update_available && [[ $(recall latest_sha) != "$(recall auto_failed_sha)" ]]; }; then
     clear_wait; return 0
   fi
   in_window || return 0
@@ -559,6 +581,14 @@ auto_tick() {
   fi
   clear_wait
   do_update "automatic update" || remember auto_failed_sha "$(recall latest_sha)"
+}
+
+do_resume() { # do_resume WHO
+  if [[ -n $(recall hold_at) ]]; then
+    hold_clear; remember last_at "$(now)"; remember last_by "$1"; remember last_ok yes
+    remember last_message "Automatic updates resumed."
+  fi
+  write_status idle
 }
 
 # The timer: answer a request from the app, otherwise check now and then and install at the set time.
@@ -575,6 +605,7 @@ cmd_tick() {
       check) do_check ;;
       install) do_update "${by:-the app}" || true ;;
       goback) do_goback "$tag" "${by:-the app}" || true ;;
+      resume) do_resume "${by:-the app}" ;;
     esac
     return
   fi
@@ -592,6 +623,7 @@ case ${1:-tick} in
   check) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_check; cat "$STATE/status.json" ;;
   update) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_update "${SUDO_USER:-root} on the container" ;;
   goback) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_goback "${2:-}" "${SUDO_USER:-root} on the container" ;;
+  resume) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; do_resume "${SUDO_USER:-root} on the container"; echo "Automatic updates are on again." ;;
   safe)
     r=$( { exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock 9; ci_check; write_status idle; safe_reasons; } )
     w="window $(update_time) to $(until_time), $(in_window && echo 'open now' || echo 'closed now')"
@@ -599,11 +631,11 @@ case ${1:-tick} in
   versions)
     cur=$(recall current_tag)
     if [[ -s $VERSIONS ]]; then
-      while IFS=$'\t' read -r t v c a; do printf '%-20s %-10s %-12s %s%s\n' "$t" "$v" "${c:0:12}" "${a:-before}" "$( [[ $t == "$cur" ]] && echo '  (running)')"; done <"$VERSIONS"
+      while IFS=$'\t' read -r t v c a _; do printf '%-20s %-10s %-12s %s%s\n' "$t" "$v" "${c:0:12}" "${a:-before}" "$( [[ $t == "$cur" ]] && echo '  (running)')"; done <"$VERSIONS"
     else echo "No versions kept yet: they're kept from the next update on."; fi ;;
   status) cat "$STATE/status.json" 2>/dev/null || echo "Not set up yet: mileage-update install" ;;
   # Busy (an update from the command line): wait a little, so the path unit doesn't start it over and over.
   tick) exec 9>"${MU_LOCK:-/run/mileage-update.lock}"; flock -n 9 || { sleep 10; exit 0; }; cmd_tick ;;
-  -h|--help) sed -n '2,32p' "$0" ;;
+  -h|--help) sed -n '2,42p' "$0" ;;
   *) echo "Unknown command: $1 (see --help)" >&2; exit 2 ;;
 esac

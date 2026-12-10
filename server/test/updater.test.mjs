@@ -48,7 +48,8 @@ if [[ "$*" == *check-runs* ]]; then
 fi
 v=$(cat ${D}/running 2>/dev/null)
 [[ -z $v || $v == *nostart* ]] && exit 7
-printf '{"status":"ok","version":"%s"}' "$v"
+f=$(cat ${D}/dbformat 2>/dev/null || echo 1)
+printf '{"status":"ok","version":"%s","database":%s}' "$v" "$f"
 `, { mode: 0o755 });
 
 const env = {
@@ -72,9 +73,9 @@ const git = (...args) => execFileSync('git', ['-C', ORIGIN, ...args], { env, enc
 const status = () => JSON.parse(fs.readFileSync(path.join(STATE, 'status.json'), 'utf8'));
 const running = () => fs.readFileSync(path.join(D, 'running'), 'utf8').trim();
 const request = (body) => { fs.writeFileSync(path.join(STATE, 'request'), body); mu('tick'); };
-function release(version, { nostart = false } = {}) {
+function release(version, { nostart = false, dbFormat } = {}) {
   fs.mkdirSync(path.join(ORIGIN, 'server'), { recursive: true });
-  fs.writeFileSync(path.join(ORIGIN, 'server/package.json'), `{\n  "name": "s",\n  "version": "${version}"\n}\n`);
+  fs.writeFileSync(path.join(ORIGIN, 'server/package.json'), `{\n  "name": "s",\n  "version": "${version}"${dbFormat ? `,\n  "databaseFormat": ${dbFormat}` : ''}\n}\n`);
   if (nostart) fs.writeFileSync(path.join(ORIGIN, 'NOSTART'), '');
   else fs.rmSync(path.join(ORIGIN, 'NOSTART'), { force: true });
   git('add', '-A');
@@ -126,7 +127,11 @@ assert.equal(running(), '1.0.0', 'went back');
 assert.equal(s.lastUpdate.ok, true);
 assert.match(s.lastUpdate.message, /^Now running 1\.0\.0/);
 assert.equal(s.versions.find((v) => v.current).version, '1.0.0');
-assert.equal(s.held, true, 'automatic updates leave the version gone back from alone');
+assert.equal(s.held, true, 'going back holds automatic updates');
+assert.equal(s.hold.to, '1.0.0');
+assert.equal(s.hold.from, '1.1.0');
+assert.equal(s.hold.by, 'admin');
+assert.match(s.lastUpdate.message, /held until you resume them/);
 assert.equal(s.available, true, 'but it can still be installed by hand');
 assert.ok(fs.readdirSync(path.join(APP, 'pre-update')).some((f) => f.startsWith('before-going-to-1.0.0')), 'the database is backed up first');
 
@@ -140,7 +145,8 @@ assert.equal(running(), '1.0.0', 'held');
 // Forward again to the newer kept version.
 request(`action=goback\ntag=${s.versions[0].tag}\nby=admin\n`);
 assert.equal(running(), '1.1.0');
-assert.equal(status().held, false);
+assert.equal(status().held, false, 'going forward to the newest version needs no hold');
+assert.equal(status().hold, null);
 
 // A version that doesn't start: back to the one that was running, and not kept.
 release('1.2.0', { nostart: true });
@@ -225,6 +231,44 @@ assert.equal(running(), '1.5.0', "a version whose checks failed doesn't install 
 assert.match(s.autoWait.reasons[0], /checks failed/);
 request('action=install\nby=admin\n');
 assert.equal(running(), '1.6.0', 'but can be installed by hand');
+
+// ── Going back holds automatic updates until resumed, even when a newer version comes out ──
+s = status();
+request(`action=goback\ntag=${s.versions.find((v) => v.version === '1.5.0').tag}\nby=admin\n`);
+assert.equal(running(), '1.5.0');
+ci('passed');
+release('1.7.0');
+mu('check');
+ready();
+muAt('04:12', 'tick');
+s = status();
+assert.equal(running(), '1.5.0', 'held: a newer version does not install by itself');
+assert.equal(s.held, true);
+assert.equal(s.autoWait, null);
+request('action=resume\nby=admin\n');
+s = status();
+assert.equal(s.held, false, 'resumed');
+assert.equal(s.lastUpdate.message, 'Automatic updates resumed.');
+ready();
+muAt('04:14', 'tick');
+assert.equal(running(), '1.7.0', 'once resumed, it installs at a safe moment');
+
+// ── A version that can't read the database as it is now is refused ──
+release('1.8.0', { dbFormat: 2 });
+mu('check');
+request('action=install\nby=admin\n');
+fs.writeFileSync(path.join(D, 'dbformat'), '2'); // the new version raised the database's format
+mu('check');
+s = status();
+assert.equal(s.versions[0].database, 2, "the version's database format is kept with it");
+assert.equal(s.database, 2);
+request(`action=goback\ntag=${s.versions.find((v) => v.version === '1.7.0').tag}\nby=admin\n`);
+s = status();
+assert.equal(running(), '1.8.0', 'not gone back');
+assert.equal(s.lastUpdate.ok, false);
+assert.match(s.lastUpdate.message, /can't read the database/);
+assert.equal(s.held, false, 'nothing is held when nothing changed');
+assert.match(mu('resume'), /on again/);
 
 // A window can run past midnight.
 fs.writeFileSync(path.join(STATE, 'config.env'), 'UPDATE_MODE=auto\nUPDATE_TIME=23:00\nUPDATE_UNTIL=01:00\nUPDATE_BRANCH=main\n');

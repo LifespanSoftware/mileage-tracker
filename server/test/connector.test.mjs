@@ -3,6 +3,8 @@
 // Start the server on an EMPTY database with ADMIN_USERNAME=admin and ADMIN_PASSWORD=adminpass123, then:
 //   BASE=http://localhost:3000 node server/test/connector.test.mjs
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const B = process.env.BASE || 'http://localhost:3000';
 let fails = 0;
@@ -185,6 +187,25 @@ ok((await tool(access, 'save_check', { version: cv.version, line: 999, result: '
 await call('PUT', '/api/connector/settings', { allowChanges: false }, admin);
 ok((await tool(access, 'save_check', { version: cv.version, line: 1, result: 'fail', note: 'x' })).isError, 'save_check needs "Let Claude suggest and request changes"');
 await call('PUT', '/api/connector/settings', { allowChanges: true }, admin);
+
+// ── Updates: app_status shows them, request_update and request_rollback wait for approval ──
+t = await tool(access, 'app_status');
+const up = t.data.updates;
+ok(up.running === '1.0.0' && up.latest.version === '9.9.9' && up.available && up.state === 'idle' && up.automaticUpdatesHeld === null
+  && up.keptVersions.length === 2 && up.keptVersions.find((v) => v.version === '0.9.0').canGoBack && !up.keptVersions.find((v) => v.running).canGoBack, 'app_status shows the update state and the kept versions');
+ok((await tool(access, 'request_rollback', { version: '5.0.0', reason: 'x' })).isError, "a version that isn't kept is refused");
+ok((await tool(access, 'request_rollback', { version: '1.0.0', reason: 'x' })).isError, 'so is the one running');
+t = await tool(access, 'request_rollback', { version: '0.9.0', reason: 'Fuel totals are wrong since 1.0.0' });
+const backReq = t.data.request;
+ok(!t.isError && backReq.status === 'pending' && /Go back from 1\.0\.0 to version 0\.9\.0/.test(backReq.summary) && /held until an admin resumes/.test(backReq.summary), 'request_rollback is filed, saying updates will be held');
+const UD = process.env.UPDATE_DIR;
+ok(!fs.existsSync(path.join(UD, 'request')), 'nothing is asked of the updater while it waits');
+r = await call('POST', `/api/connector/requests/${backReq.id}/approve`, null, admin);
+ok(r.j.request.status === 'applied' && /action=goback\ntag=keep-v0\.9\.0\nby=admin asked for by Claude/.test(fs.readFileSync(path.join(UD, 'request'), 'utf8')), 'approving hands it to the updater');
+fs.unlinkSync(path.join(UD, 'request'));
+t = await tool(access, 'request_update', { reason: 'A fix for the fuel totals is out' });
+ok(!t.isError && t.data.request.status === 'pending' && /to 9\.9\.9/.test(t.data.request.summary) && !fs.existsSync(path.join(UD, 'request')), 'request_update waits for approval too');
+await call('POST', `/api/connector/requests/${t.data.request.id}/reject`, null, admin);
 
 // ── Refreshing and disconnecting ──
 r = await call('POST', '/oauth/token', null, null, { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId });

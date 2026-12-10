@@ -289,7 +289,7 @@ const TOOLS = [
         version: VERSION, connectedAs: conn.label,
         needsAttention: await needsAttention(),
         features: Object.fromEntries(featureList().map((f) => [f.name, f.on])),
-        updates: await (async () => { const u = await updateStatus(); return u.present ? { latest: u.latest, available: u.available, lastUpdate: u.lastUpdate, mode: u.mode, keptVersions: (u.versions || []).map((v) => ({ version: v.version, installedAt: v.installedAt, running: v.current })) } : { installedWith: u.kind, latest: u.latest, available: u.available, howToUpdate: u.howTo, note: "This server can't update itself; request_update won't work here" }; })(),
+        updates: await updatesOut(),
         knowledgeBank: kbConfigured() ? 'set up: remember works, and receipts can be read with AI through it' : 'not set up',
         users: { total: counts.users, canSignIn: counts.active_users },
         journeys: { total: counts.journeys, latest: counts.latest_journey }, fuelPurchases: counts.fuel_purchases,
@@ -426,6 +426,11 @@ const TOOLS = [
     inputSchema: obj({ reason: REASON }, ['reason']),
   },
   {
+    name: 'request_rollback', change: 'go_back_version',
+    description: 'Ask to go back to a version kept on the server (see updates.keptVersions in app_status; only those with canGoBack). Only the app changes, after a database backup; the data stays. Automatic updates are then held until an admin resumes them. Nothing happens until an admin approves the request in the app.',
+    inputSchema: obj({ version: { type: 'string', description: 'A kept version, e.g. "1.2.5".' }, reason: REASON }, ['version', 'reason']),
+  },
+  {
     name: 'request_feature_flag', change: 'set_feature_flag',
     description: 'Ask to switch a feature of the app on or off (see features in app_status): receiptScan, receiptAi, journeyImport, reportArchive, passwordReset, invites. Nothing happens until an admin approves the request in the app.',
     inputSchema: obj({ feature: { type: 'string', enum: ['receiptScan', 'receiptAi', 'journeyImport', 'reportArchive', 'passwordReset', 'invites'] }, on: { type: 'boolean' }, reason: REASON }, ['feature', 'on', 'reason']),
@@ -508,6 +513,25 @@ const TOOLS = [
 ];
 
 const suggestionOut = (s) => ({ id: Number(s.id), kind: s.kind, title: s.title, detail: s.detail, status: s.status, suggestedBy: s.suggested_by, createdAt: s.created_at });
+
+/** The update state for app_status: what's running and available, what the updater is doing, holds and kept versions. */
+async function updatesOut() {
+  const u = await updateStatus();
+  if (!u.present) return { installedWith: u.kind, running: u.current?.version, latest: u.latest, available: u.available, howToUpdate: u.howTo, note: "This server can't update itself; request_update and request_rollback won't work here" };
+  return {
+    running: u.current?.version || VERSION,
+    latest: u.latest, available: u.available,
+    state: u.state, // idle, checking or installing
+    progress: u.progress ? { kind: u.progress.kind, target: u.progress.target, step: u.progress.steps?.[u.progress.step] || '', startedAt: u.progress.startedAt } : null,
+    requestWaiting: !!u.waiting, updaterAnswering: !u.updaterQuiet,
+    mode: u.mode, window: u.window,
+    automaticUpdatesHeld: u.hold ? { since: u.hold.at, by: u.hold.by, wentBackFrom: u.hold.from, to: u.hold.to, note: 'An admin resumes them on the Status page' } : u.held ? { note: 'Leaving the version gone back from alone until a newer one comes out' } : null,
+    waitingFor: u.mode === 'auto' && u.available && !u.held ? [...(u.autoWait?.reasons || []), ...(u.appWaitsFor || [])].filter((r, i, a) => a.indexOf(r) === i) : [],
+    githubChecks: u.ci?.sha ? { state: u.ci.state, detail: u.ci.detail } : null,
+    lastUpdate: u.lastUpdate,
+    keptVersions: (u.versions || []).map((v) => ({ version: v.version, installedAt: v.installedAt, running: v.current, canGoBack: !v.current && v.readsDatabase, ...(v.readsDatabase ? {} : { why: "can't read the database as it is now" }) })),
+  };
+}
 
 const INSTRUCTIONS = `Mileage Tracker: a self-hosted app for logging business mileage and fuel and producing claim PDFs.
 Start with app_status (its needsAttention list is what an admin sees first), or recent_errors when something is wrong; error_details gives one error in full. activity_log, backups, scheduled_jobs and users show the rest. checklist lists the "Try it" lines for each release with how they were marked; after checking one yourself, record it with save_check (it never replaces the person's own mark). Nobody's journeys, fuel or receipts are visible here.

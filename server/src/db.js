@@ -16,6 +16,22 @@ export async function migrate() {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const sql = fs.readFileSync(path.join(dir, 'schema.sql'), 'utf8');
   await pool.query(sql);
+  await markDatabaseFormat();
+}
+
+// The database's format: raised by a release that changes the database so that older versions can't read it
+// ("databaseFormat" in server/package.json). It only ever goes up, so going back to an older version can be refused.
+const PKG = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8'));
+export const DATABASE_FORMAT = Number(PKG.databaseFormat) || 1;
+async function markDatabaseFormat() {
+  await pool.query(
+    `INSERT INTO meta (key, value) VALUES ('database_format', $1) ON CONFLICT (key)
+       DO UPDATE SET value = GREATEST(meta.value::int, EXCLUDED.value::int)::text`, [String(DATABASE_FORMAT)]);
+}
+/** The format of the database as it is now (a newer version may have raised it). */
+export async function databaseFormat() {
+  const { rows: [r] } = await pool.query("SELECT value FROM meta WHERE key='database_format'");
+  return Number(r?.value) || DATABASE_FORMAT;
 }
 
 export async function withTx(fn) {

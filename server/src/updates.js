@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from './http.js';
 import { setting, onSettingsChange } from './settings.js';
+import { databaseFormat } from './db.js';
 
 const DIR = process.env.UPDATE_DIR || '/updates';
 const RUNNING = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -190,24 +191,30 @@ export async function updateStatus() {
   const quiet = status.updatedAt && Date.now() - Date.parse(status.updatedAt) > 15 * 60 * 1000;
   // Mode and window as saved, not as the updater last read them: a change shows at once.
   const saved = updateSettings();
-  return { present: true, ...status, mode: saved.mode, time: saved.time, window: { from: saved.time, until: untilTime(saved) }, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
+  // Whether each kept version can read the database as it is now; a version kept before formats were recorded
+  // is format 1. An updater before 5 doesn't hold updates after going back, only skips the version gone back from.
+  const db = await databaseFormat().catch(() => 1);
+  const versions = (status.versions || []).map((v) => ({ ...v, readsDatabase: (Number(v.database) || 1) >= db }));
+  const hold = status.hold || null;
+  return { present: true, ...status, versions, hold, held: !!hold || !!status.held, canResume: !!hold, database: db, mode: saved.mode, time: saved.time, window: { from: saved.time, until: untilTime(saved) }, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
 }
 
 /**
- * Ask the updater to check, to install the newest version, or to go back to a kept version (`tag`, from the
- * status's `versions`). Updaters from 4 on start the moment the request is written; older ones within two minutes.
+ * Ask the updater to check, to install the newest version, to go back to a kept version (`tag`, from the
+ * status's `versions`), or to resume automatic updates held after going back. Updaters from 4 on start the moment the request is written; older ones within two minutes.
  */
 export async function requestUpdate(action, by, tag) {
   if (!updaterPresent()) {
     if (action === 'check') { await checkForUpdate(true); return { ok: true, checked: true }; }
     throw new HttpError(409, `This server can't update itself. ${howToUpdate()}`);
   }
-  if (!['check', 'install', 'goback'].includes(action)) throw new HttpError(400, 'action must be check, install or goback');
+  if (!['check', 'install', 'goback', 'resume'].includes(action)) throw new HttpError(400, 'action must be check, install, goback or resume');
   const s = await updateStatus();
   if (['checking', 'installing'].includes(s.state)) throw new HttpError(409, `The updater is already ${s.state === 'installing' ? 'updating' : 'checking'}`);
   if (s.waiting && !s.waiting.stale) throw new HttpError(409, 'The updater has already been asked to do something; wait for it to finish');
+  if (action === 'resume' && !s.hold) throw new HttpError(409, "Automatic updates aren't held");
   // Updating or going back now restarts the app, so not in the middle of a backup or job.
-  if (action !== 'check') {
+  if (action === 'install' || action === 'goback') {
     const [{ runningJobs }, { backupBusy }] = await Promise.all([import('./jobs.js'), import('./backup.js')]);
     const busy = runningJobs();
     if (busy.length || backupBusy()) throw new HttpError(409, `${busy.length ? `${busy.join(' and ')} ${busy.length > 1 ? 'are' : 'is'}` : 'A backup or restore is'} running. Try again when it has finished.`);
@@ -217,6 +224,7 @@ export async function requestUpdate(action, by, tag) {
     const v = (s.versions || []).find((x) => x.tag === tag);
     if (!v) throw new HttpError(400, "That version isn't kept on the server");
     if (v.current) throw new HttpError(400, `Version ${v.version} is already running`);
+    if (!v.readsDatabase) throw new HttpError(409, `Version ${v.version} can't read the database as it is now: a newer version changed it. Going back to it would break the app, so it isn't allowed.`);
     lines += `tag=${v.tag.replace(/[^\w.-]/g, '')}\n`;
   }
   await fsp.writeFile(path.join(DIR, '.request.tmp'), `${lines}by=${String(by).replace(/[^\w@.+ -]/g, '')}\n`);

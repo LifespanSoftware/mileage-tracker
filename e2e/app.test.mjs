@@ -691,6 +691,22 @@ try {
   assert.equal(await updates.locator('.kept-versions li').filter({ hasText: '1.0.0' }).getByText('Running').count(), 1);
   step('Go back to this version hands it to the updater');
 
+  // The stand-in updater goes back and holds automatic updates; the panel says so until they are resumed.
+  fs.unlinkSync(`${UD}/request`);
+  const backAt = new Date().toISOString();
+  fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'idle', updatedAt: backAt,
+    versions: st.versions.map((v) => ({ ...v, current: v.tag === 'keep-v0.9.0' })),
+    lastUpdate: { at: backAt, ok: true, from: '1.0.0', to: '0.9.0', message: 'Now running 0.9.0. Automatic updates are held until you resume them.', by: 'admin@example.com' },
+    held: true, hold: { at: backAt, by: 'admin@example.com', from: '1.0.0', to: '0.9.0' } }));
+  await updates.locator('.update-result').getByText(/^Now running version/).waitFor();
+  await updates.locator('.update-result').getByRole('button', { name: 'Close' }).click();
+  await updates.locator('.update-hold').getByText(/Automatic updates are held: admin@example\.com went back from 1\.0\.0 to 0\.9\.0/).waitFor();
+  await updates.getByRole('button', { name: 'Resume automatic updates' }).click();
+  await tablet.getByText('Automatic updates are on again.').waitFor();
+  assert.match(fs.readFileSync(`${UD}/request`, 'utf8'), /action=resume\nby=admin@example\.com/);
+  assert.equal(await updates.locator('.update-hold').count(), 0, 'the hold notice goes');
+  step('going back holds automatic updates until Resume automatic updates is pressed');
+
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');
 } catch (e) {

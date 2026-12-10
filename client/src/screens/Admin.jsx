@@ -237,6 +237,7 @@ function describe({ action, target, detail }) {
     case 'checklist.mark': return `Marked "${target}" ${detail?.result === null ? 'unchecked' : detail?.result}`;
     case 'update.check': return 'Checked for an update';
     case 'update.install': return `Started updating${target ? ` to ${target}` : ''}`;
+    case 'update.resume': return 'Resumed automatic updates';
     case 'update.goback': return `Started going back${target ? ` to ${target}` : ''}`;
     case 'auth.recovery_code_used': return `${target} signed in with a recovery code`;
     default: return `${action} ${target}`.trim();

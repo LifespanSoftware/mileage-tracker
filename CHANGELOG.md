@@ -7,6 +7,41 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-10
+
+### Changed
+
+- Going back to a kept version now holds automatic updates until an admin
+  resumes them, even when a newer version comes out. Before, they only left
+  the version you went back from alone. The Status page says who went back,
+  from which version and when, with a "Resume automatic updates" button,
+  and Needs attention shows the hold. Installing a version by hand, or
+  switching forward to the newest one, also ends the hold. On the
+  container, `mileage-update resume` does the same.
+- A kept version that can't read the database as it is now (because a newer
+  version changed it) can't be gone back to: the Status page says so
+  instead of offering the button, and the app and the updater both refuse
+  it. `/api/health` now also reports the database's format.
+
+### Added
+
+- Claude can ask to go back to a kept version (`request_rollback` in the
+  Claude connector). Like `request_update`, nothing happens until an admin
+  approves it in Settings, Claude connector.
+- The connector's `app_status` shows the whole update state: what is
+  running and available, what the updater is doing and at which step,
+  whether automatic updates are held, what an automatic update is waiting
+  for, GitHub's checks, the last update, and which kept versions can be
+  gone back to.
+
+### Try it
+
+- Settings, Status, Updates: Go back to this version on an older kept version: afterwards the panel says automatic updates are held, with a Resume automatic updates button
+- Needs attention says "Automatic updates are held since going back to …"
+- Press Resume automatic updates: the hold notice goes and the activity log says "Resumed automatic updates"
+- Ask Claude to go back to a kept version: the request waits under Settings, Claude connector until you approve it
+- Ask Claude for the app's status: it says what version is running, what's available and whether automatic updates are held
+
 ## [1.2.6] - 2026-12-09
 
 ### Changed
@@ -440,7 +475,9 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.5...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.7...HEAD
+[1.2.7]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.6...v1.2.7
+[1.2.6]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.2...v1.2.3

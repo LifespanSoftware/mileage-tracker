@@ -197,6 +197,8 @@ main#main { max-width: 640px; margin: 0 auto; }
 
 .notice { padding: 12px 14px; border-radius: 10px; background: var(--blue-soft); margin-bottom: 16px; }
 .notice-warn { background: var(--red-soft); color: var(--ink); border-left: 4px solid var(--red); }
+.update-hold { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.update-hold p { margin: 0; flex: 1 1 240px; }
 .notice p + p { margin-top: 6px; }
 
 .empty { text-align: center; padding: 40px 12px; color: var(--muted); }

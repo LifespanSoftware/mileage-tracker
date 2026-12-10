@@ -2,7 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { migrate, query } from './db.js';
+import { migrate, query, databaseFormat } from './db.js';
 import { HttpError, readJson, readRaw, sendJson, serveStatic } from './http.js';
 import { hashPassword } from './auth.js';
 import { api, MAX_FILE_BYTES } from './api.js';
@@ -35,8 +35,8 @@ async function handle(req, res) {
   const pathname = url.pathname;
 
   if (pathname === '/api/health') {
-    await query('SELECT 1');
-    return sendJson(res, 200, { ok: true, version: APP_VERSION, ...(maintenanceOn() ? { maintenance: true } : {}) });
+    const database = await databaseFormat();
+    return sendJson(res, 200, { ok: true, version: APP_VERSION, database, ...(maintenanceOn() ? { maintenance: true } : {}) });
   }
 
   // Maintenance mode: only admins use the server. The app keeps working on people's devices and syncs later.

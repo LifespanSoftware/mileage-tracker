@@ -238,6 +238,29 @@ const titles2 = (await call('GET', '/api/admin/attention', null, admin)).j.items
 ok(titles2.includes("The updater isn't answering"), 'an updater that has gone quiet needs attention');
 fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));
 ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'The last update failed'), 'and so does a failed update');
+
+// Going back holds automatic updates until an admin resumes them.
+ok((await call('POST', '/api/admin/updates/resume', null, admin)).s === 409, "nothing to resume when they aren't held");
+fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), held: true, hold: { at: new Date().toISOString(), by: 'admin', from: '1.1.0', to: '1.0.0' } }));
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.j.held && r.j.canResume && r.j.hold.to === '1.0.0', 'a hold shows on the Status page');
+ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'Automatic updates are held since going back to 1.0.0'), 'and needs attention');
+ok((await call('POST', '/api/admin/updates/resume', null, fredNow)).s === 403, 'only admins resume');
+r = await call('POST', '/api/admin/updates/resume', null, admin);
+ok(r.s === 200 && /action=resume\nby=admin/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Resume automatic updates leaves a request for the updater');
+ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'update.resume'), 'which is in the activity log');
+fsx.unlinkSync(`${UD}/request`);
+
+// A kept version older than the database's format can't be gone back to.
+ok((await (await fetch(`${B}/api/health`)).json()).database === 1, 'the health check says the database format');
+await db.query("UPDATE meta SET value='2' WHERE key='database_format'");
+r = await call('GET', '/api/admin/updates', null, admin);
+ok(r.j.database === 2 && r.j.versions.find((v) => v.tag === 'keep-v0.9.0').readsDatabase === false, "a version that can't read the database is marked");
+r = await call('POST', '/api/admin/updates/goback', { tag: 'keep-v0.9.0' }, admin);
+ok(r.s === 409 && /can't read the database/.test(r.j.error) && !fsx.existsSync(`${UD}/request`), 'and going back to it is refused');
+await db.query("UPDATE meta SET value='1' WHERE key='database_format'");
+fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));
+
 await call('POST', '/api/admin/jobs/health-check/run', null, admin);
 const updAlerts = (await call('GET', '/api/admin/alerts', null, admin)).j.alerts.map((a) => a.title);
 ok(updAlerts.includes('Version 9.9.9 is available') && updAlerts.includes('An update failed'), 'the health check raises alerts for both');

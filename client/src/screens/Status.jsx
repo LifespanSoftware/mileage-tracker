@@ -444,8 +444,17 @@ function Updates({ u: loaded, version, onChange }) {
   }
   function goTo(v, newer) {
     const what = newer ? `Switch to version ${v.version}?` : `Go back to version ${v.version}?`;
-    if (!confirm(`${what} Only the app changes: journeys, fuel, receipts and settings stay as they are, and a backup of the database is taken first. The app restarts, which takes about a minute.${newer ? '' : ' Automatic updates leave the version you go back from alone until a newer one comes out.'}`)) return;
+    if (!confirm(`${what} Only the app changes: journeys, fuel, receipts and settings stay as they are, and a backup of the database is taken first. The app restarts, which takes about a minute.${v.sha && v.sha === u.latest?.sha ? '' : ' Automatic updates are then held until you resume them here.'}`)) return;
     ask('goback', { tag: v.tag }, { kind: 'goback', target: v.version });
+  }
+
+  async function resume() {
+    setBusy(true);
+    try {
+      await api('POST', '/admin/updates/resume');
+      setLive({ ...u, hold: null, held: false, canResume: false, waiting: { since: new Date().toISOString(), stale: false } });
+      toast('Automatic updates are on again.');
+    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   }
 
   const showProgress = (u.state === 'installing' || (following && (u.waiting || restarting || track.seen === false)));
@@ -491,7 +500,12 @@ function Updates({ u: loaded, version, onChange }) {
       </dl>
       {editing && <UpdateSettings onClose={closeEditing} onSaved={() => { setEditing(false); onChange(); }} />}
       {u.mode === 'auto' && <SafeMoment u={u} />}
-      {u.held && u.available && <p className="notice small">Automatic updates are leaving version {u.latest.version} alone because you went back from it. They start again when a newer version comes out, or install it now below.</p>}
+      {u.hold ? (
+        <div className="notice notice-warn update-hold" role="status">
+          <p className="small">Automatic updates are held: {u.hold.by ? `${u.hold.by} went` : 'you went'} back {u.hold.from ? `from ${u.hold.from} ` : ''}to {u.hold.to} {when(u.hold.at)}. New versions won't install by themselves until you resume them{u.available ? `, but you can still install ${u.latest.version} by hand` : ''}.</p>
+          {u.canResume && <button type="button" className="btn btn-small" disabled={busy || working || following} onClick={resume}>Resume automatic updates</button>}
+        </div>
+      ) : u.held && u.available && <p className="notice small">Automatic updates are leaving version {u.latest.version} alone because you went back from it. They start again when a newer version comes out, or install it now below.</p>}
       {u.available && !working && !following && (
         <div className="btn-row"><button type="button" className="btn btn-primary" disabled={busy} onClick={install}>Update to {u.latest.version}</button></div>
       )}
@@ -509,7 +523,9 @@ function Updates({ u: loaded, version, onChange }) {
                   {v.sha && <span className="muted small num"> {v.sha.slice(0, 7)}</span>}
                   <span className="muted small kept-when">{v.installedAt ? `Installed ${when(v.installedAt)}` : 'Running before versions were kept'}</span>
                 </div>
-                {v.current ? <span className="tag">Running</span> : (
+                {v.current ? <span className="tag">Running</span> : v.readsDatabase === false ? (
+                  <span className="muted small" title="A newer version changed the database, and this one can't read it.">Can't read the database now</span>
+                ) : (
                   <button type="button" className="btn btn-quiet btn-small" disabled={busy || working || following} onClick={() => goTo(v, currentAt >= 0 && i < currentAt)}>
                     {currentAt >= 0 && i < currentAt ? 'Switch to this version' : 'Go back to this version'}
                   </button>

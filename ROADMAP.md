@@ -23,19 +23,7 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-
-### App updates
-
-- **App updates: Go back to this version (core).** The kept versions and
-  "Go back to this version" shipped in 1.2.4. Still to do: going back holds
-  automatic updates until an admin resumes them (today they only skip the
-  version you went back from until a newer one comes out), and a version
-  that can't read the current database is refused. Copy from the Knowledge
-  Bank (`src/sysupdate.ts`, Overview → Updates → Versions).
-- **App updates: Claude can request a go-back (standard).** Add
-  `request_rollback` to the connector, naming a kept version and waiting for
-  an admin's approval like `request_update` does (`server/src/connector.js`,
-  `server/src/changes.js`).
+Nothing outstanding: the last items (going back holds automatic updates until resumed, refusing a version that can't read the database, and `request_rollback`) shipped in 1.2.7.
 
 ## Accounts & security
 

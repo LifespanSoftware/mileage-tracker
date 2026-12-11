@@ -2,7 +2,10 @@
 # docker compose, or any container host. Needs a PostgreSQL database via DATABASE_URL.
 
 # ── 1. Build the mobile app ──
-FROM node:22-alpine AS client
+# Alpine is pinned: a new Alpine release drops older PostgreSQL clients, and the
+# floating node:22-alpine tag moving onto one broke the 1.2.7 update (no postgresql16-client).
+# Alpine 3.22 has the clients for PostgreSQL 16 and 17.
+FROM node:22-alpine3.22 AS client
 WORKDIR /client
 COPY client/package.json ./
 RUN npm install --no-audit --no-fund
@@ -10,7 +13,7 @@ COPY client/ ./
 RUN npm test && npm run build
 
 # ── 2. API server ──
-FROM node:22-alpine
+FROM node:22-alpine3.22
 # pg_dump/pg_restore must be the same major version as your PostgreSQL server (or newer).
 # Dokploy: set the build argument PG_CLIENT_VERSION=17 if your database is Postgres 17.
 ARG PG_CLIENT_VERSION=16

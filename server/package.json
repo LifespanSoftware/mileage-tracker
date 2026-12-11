@@ -1,6 +1,6 @@
 {
   "name": "mileage-tracker-server",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "databaseFormat": 1,
   "private": true,
   "type": "module",

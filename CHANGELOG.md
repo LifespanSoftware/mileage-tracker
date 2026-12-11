@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.8] - 2026-12-11
+
+### Fixed
+
+- Updating to 1.2.7 failed at the build with "postgresql16-client (no such
+  package)". The image was built on `node:22-alpine`, which has moved to a
+  newer Alpine release that no longer has the PostgreSQL 16 client. The
+  image now uses `node:22-alpine3.22`, which has the clients for PostgreSQL
+  16 and 17, so a new Alpine release can't break the build again.
+- Continuous integration now builds the Docker image, so a build that would
+  fail on the server fails there first.
+
+### Try it
+
+- Let the automatic update install 1.2.8 (or press Update now on the Status
+  page) and check the Status page says the update succeeded.
+- Run a backup from the Backups screen and check it succeeds.
+
 ## [1.2.7] - 2026-12-10
 
 ### Changed
@@ -475,7 +493,8 @@ First tagged release.
   container port `3001`, while the app actually listens on `3000`; the quick
   start now works out of the box (`3000:3000`).
 
-[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.7...HEAD
+[Unreleased]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.8...HEAD
+[1.2.8]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.7...v1.2.8
 [1.2.7]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.6...v1.2.7
 [1.2.6]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/christopherdally/mileage-tracker/compare/v1.2.4...v1.2.5

@@ -18,7 +18,7 @@ jobs:
   docker:
     name: Docker image builds
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, proxmox]
     steps:
       - uses: actions/checkout@v4
       # The same build the updater runs on the server (PostgreSQL 16 client by default).
@@ -29,7 +29,7 @@ jobs:
     name: Client unit tests and build
     # A pull request from a branch of this repository is already covered by its push.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, proxmox]
     defaults:
       run:
         working-directory: client
@@ -45,14 +45,15 @@ jobs:
   server:
     name: Server API tests
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, proxmox]
     services:
       postgres:
         image: postgres:16-alpine
         env:
           POSTGRES_PASSWORD: postgres
+        # Any free port on the runner, so a PostgreSQL already on the machine doesn't clash.
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -65,9 +66,23 @@ jobs:
           node-version: 22
       # The backup test runs pg_dump and pg_restore, which must match the database's major version.
       - name: Install PostgreSQL 16 client tools
+        # The self-hosted runner may already have them, or can install them (sudo without a password). Otherwise they
+        # run from the database service's own postgres:16 image, on the host network so 127.0.0.1 reaches it, with the
+        # checkout and the temp folders mounted at the same paths so the files they are given are found.
         run: |
-          pg_dump --version | grep -q ' 16\.' || { sudo apt-get update && sudo apt-get install -y postgresql-client-16; }
-          pg_dump --version
+          echo "TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
+          if pg_dump --version 2>/dev/null | grep -q ' 16\.'; then pg_dump --version; exit 0; fi
+          if sudo -n true 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client-16
+          else
+            mkdir -p "$RUNNER_TEMP/bin"
+            for tool in pg_dump pg_restore psql; do
+              printf '#!/bin/sh\nexec docker run --rm -i --network host -u "$(id -u):$(id -g)" -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" postgres:16-alpine %s "$@"\n' "$tool" > "$RUNNER_TEMP/bin/$tool"
+              chmod +x "$RUNNER_TEMP/bin/$tool"
+            done
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+          PATH="$RUNNER_TEMP/bin:$PATH" pg_dump --version
       - run: npm install --no-audit --no-fund --omit=optional
         working-directory: server
       - run: npm test
@@ -76,14 +91,15 @@ jobs:
   e2e:
     name: Browser end-to-end test
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, proxmox]
     services:
       postgres:
         image: postgres:16-alpine
         env:
           POSTGRES_PASSWORD: postgres
+        # Any free port on the runner, so a PostgreSQL already on the machine doesn't clash.
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -96,9 +112,23 @@ jobs:
           node-version: 22
       # The backup part of the test runs pg_dump, which must match the database's major version.
       - name: Install PostgreSQL 16 client tools
+        # The self-hosted runner may already have them, or can install them (sudo without a password). Otherwise they
+        # run from the database service's own postgres:16 image, on the host network so 127.0.0.1 reaches it, with the
+        # checkout and the temp folders mounted at the same paths so the files they are given are found.
         run: |
-          pg_dump --version | grep -q ' 16\.' || { sudo apt-get update && sudo apt-get install -y postgresql-client-16; }
-          pg_dump --version
+          echo "TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
+          if pg_dump --version 2>/dev/null | grep -q ' 16\.'; then pg_dump --version; exit 0; fi
+          if sudo -n true 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client-16
+          else
+            mkdir -p "$RUNNER_TEMP/bin"
+            for tool in pg_dump pg_restore psql; do
+              printf '#!/bin/sh\nexec docker run --rm -i --network host -u "$(id -u):$(id -g)" -v /tmp:/tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" postgres:16-alpine %s "$@"\n' "$tool" > "$RUNNER_TEMP/bin/$tool"
+              chmod +x "$RUNNER_TEMP/bin/$tool"
+            done
+            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          fi
+          PATH="$RUNNER_TEMP/bin:$PATH" pg_dump --version
       - name: Build the client
         working-directory: client
         run: npm install --no-audit --no-fund && npm run build
@@ -107,7 +137,12 @@ jobs:
         run: npm install --no-audit --no-fund --omit=optional
       - name: Install the browser
         working-directory: e2e
-        run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+        # The self-hosted runner already has Chromium's system libraries (knowledge-bank scripts/proxmox-runner.sh)
+        # and no sudo, so --with-deps only runs on GitHub's own machines.
+        run: |
+          npm install --no-audit --no-fund
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then npx playwright install --with-deps chromium
+          else npx playwright install chromium; fi
       - name: Run the browser test
         working-directory: e2e
         run: npm test

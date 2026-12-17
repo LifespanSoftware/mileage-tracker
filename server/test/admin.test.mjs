@@ -119,12 +119,17 @@ ok((await call('POST', '/api/admin/jobs/receipt-tidy/run', null, admin)).j.run.s
 r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.j.present === false && r.j.kind === 'docker' && /docker compose up -d --build/.test(r.j.howTo), 'without the updater it says how to update this install');
 const { createServer } = await import('node:http');
-const github = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ version: '9.9.9' })); });
+const github = createServer((req, res) => {
+  if (req.url.endsWith('/CHANGELOG.md')) { res.end('# Changelog\n\n## [9.9.9] - 2027-01-01\n\n### Added\n- **A bright bar** when an update waits\n  for you.\n\n### Try it\n1. Look\n'); return; }
+  res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ version: '9.9.9' }));
+});
 await new Promise((done) => github.listen(Number(new URL(process.env.UPDATE_CHECK_URL).port), '127.0.0.1', done));
 r = await call('POST', '/api/admin/updates/check', null, admin);
 ok(r.s === 200, 'Check now asks GitHub itself');
 r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.j.latest.version === '9.9.9' && r.j.available === true && r.j.latest.checkedAt, 'and shows the newest version');
+for (let i = 0; i < 20 && !r.j.whatsNew; i++) { await new Promise((done) => setTimeout(done, 100)); r = await call('GET', '/api/admin/updates', null, admin); }
+ok(r.j.whatsNew === 'A bright bar when an update waits for you.', "and the first line of what's new in it, from its changelog");
 ok((await titles()).includes('Version 9.9.9 is available'), 'Needs attention says a new version is out');
 r = await call('POST', '/api/admin/updates/install', null, admin);
 ok(r.s === 409 && /can't update itself.*docker compose/.test(r.j.error), 'Update now is refused with how to update instead');

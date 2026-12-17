@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { HttpError } from './http.js';
 import { setting, onSettingsChange } from './settings.js';
 import { databaseFormat } from './db.js';
+import { parseChangelog } from './changelog.js';
 
 const DIR = process.env.UPDATE_DIR || '/updates';
 const RUNNING = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -156,6 +157,39 @@ async function checkGitHub() {
   }
 }
 
+/**
+ * The first line of what's new in `version`, from its CHANGELOG.md entry (not its Try it list), at most 140
+ * characters, for the update-available bar. Empty when the entry has nothing or isn't there.
+ */
+export function whatsNewIn(md, version) {
+  const entry = parseChangelog(md).find((v) => v.version === version);
+  const item = entry?.sections.find((sec) => !/^try it$/i.test(sec.title) && sec.items.length)?.items[0] || '';
+  const plain = item.replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim();
+  return plain.length > 140 ? `${plain.slice(0, 137)}…` : plain;
+}
+
+// What's new in the newest version, read once per version from CHANGELOG.md beside the package.json checked.
+let news = { version: '', text: '', fetching: null };
+function changelogUrl() {
+  if (process.env.UPDATE_CHECK_URL === 'off') return '';
+  const branch = /^[A-Za-z0-9._/-]+$/.test(setting('UPDATE_BRANCH') || '') ? setting('UPDATE_BRANCH') : 'main';
+  const base = process.env.UPDATE_CHECK_URL || `https://raw.githubusercontent.com/${REPO}/${branch}/package.json`;
+  return base.replace(/package\.json(\?.*)?$/, 'CHANGELOG.md');
+}
+/** The line for `version` if it has been read; otherwise starts reading it and answers '' this time. */
+export function whatsNew(version) {
+  if (!version) return '';
+  if (news.version === version) return news.text;
+  const url = changelogUrl();
+  if (!url || news.fetching === version) return '';
+  news = { ...news, fetching: version };
+  fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'mileage-tracker' } })
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((md) => { news = { version, text: whatsNewIn(md, version), fetching: null }; })
+    .catch(() => { news = { ...news, fetching: null }; });
+  return '';
+}
+
 /** Check GitHub if it's time (every six hours), or now. Resolves when the check is done. */
 export function checkForUpdate(force = false) {
   if (updaterPresent() || process.env.UPDATE_CHECK_URL === 'off') return Promise.resolve();
@@ -173,6 +207,7 @@ function manualStatus() {
     current: { version: RUNNING },
     latest: { version: remote.version, checkedAt: remote.checkedAt, error: remote.error },
     available: !!remote.version && newer(remote.version, RUNNING),
+    whatsNew: remote.version && newer(remote.version, RUNNING) ? whatsNew(remote.version) : '',
   };
 }
 
@@ -196,7 +231,8 @@ export async function updateStatus() {
   const db = await databaseFormat().catch(() => 1);
   const versions = (status.versions || []).map((v) => ({ ...v, readsDatabase: (Number(v.database) || 1) >= db }));
   const hold = status.hold || null;
-  return { present: true, ...status, versions, hold, held: !!hold || !!status.held, canResume: !!hold, database: db, mode: saved.mode, time: saved.time, window: { from: saved.time, until: untilTime(saved) }, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
+  const whatsNewLine = status.available && status.latest?.version ? whatsNew(status.latest.version) : '';
+  return { present: true, repo: REPO, ...status, whatsNew: whatsNewLine, versions, hold, held: !!hold || !!status.held, canResume: !!hold, database: db, mode: saved.mode, time: saved.time, window: { from: saved.time, until: untilTime(saved) }, log, waiting, updaterQuiet: !!quiet || !!waiting?.stale, appWaitsFor: await waitReasons().catch(() => []) };
 }
 
 /**

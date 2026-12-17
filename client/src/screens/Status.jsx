@@ -426,6 +426,16 @@ function Updates({ u: loaded, version, onChange }) {
     }
   }, [u, working, restarting, following, track, setTrack, onChange]);
 
+  // The update bar's Update now arrives as #status?install=1: ask to install once, then drop it from the address.
+  const askedInstall = useRef(false);
+  useEffect(() => {
+    if (askedInstall.current || !/[?&]install=1\b/.test(location.hash)) return;
+    if (!u?.present || u.state === 'installing' || following) return;
+    askedInstall.current = true;
+    history.replaceState(null, '', '#status');
+    if (u.available) setTimeout(() => install(), 0);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!u?.present) return <ManualUpdates u={u} version={version} onChange={onChange} />;
 
   async function ask(action, body, follow) {

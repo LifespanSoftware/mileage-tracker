@@ -509,7 +509,7 @@ try {
   assert.equal(await firstCheck.getByRole('button', { name: 'Pass' }).getAttribute('aria-pressed'), 'true');
 
   await tablet.locator('.back').click();
-  await tablet.getByRole('link', { name: "What's new" }).click();
+  await tablet.getByRole('link', { name: "What's new", exact: true }).click();
   await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
   assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
   step('admin screens: status, error log, scheduled jobs, release checklist, what\'s new');
@@ -642,6 +642,27 @@ try {
   assert.equal(await tablet.locator('.bell .count-badge').count(), 0, 'opening the alerts marks them read');
   await crashPage.close();
   step('an error rings the bell, and opening it clears the count');
+
+  // ── The update-available bar: on every screen for admins while 9.9.9 waits ──
+  const bar = tablet.locator('.updatebar');
+  await bar.getByText('Update available: 9.9.9').waitFor();
+  await tablet.locator('.tabbar .update-dot').waitFor();
+  await tablet.locator('.tabbar').getByRole('link', { name: /Journeys/ }).click();
+  await bar.getByText('Update available: 9.9.9').waitFor();
+  assert.equal(await bar.getByRole('link', { name: "See what's new" }).getAttribute('href'), 'https://github.com/LifespanSoftware/mileage-tracker/blob/main/CHANGELOG.md');
+  const installAsked = new Promise((resolve) => tablet.once('dialog', (d) => { resolve(d.message()); d.dismiss(); }));
+  await bar.getByRole('link', { name: 'Update now' }).click();
+  assert.match(await installAsked, /^Update to version 9\.9\.9\?/, 'Update now on the bar asks to install on Status');
+  await tablet.waitForFunction(() => location.hash === '#status');
+  step('the update bar shows on every screen with a dot on Settings, and its Update now asks on Status');
+  await bar.getByRole('button', { name: 'Hide until the version after 9.9.9' }).click();
+  await bar.waitFor({ state: 'detached' });
+  await tablet.reload();
+  await tablet.getByRole('heading', { name: 'Status' }).waitFor();
+  await tablet.waitForTimeout(500);
+  assert.equal(await tablet.locator('.updatebar, .tabbar .update-dot').count(), 0, 'hidden for 9.9.9, also after a reload');
+  step('the update bar hides for that version');
+  await tablet.locator('.back').click();
 
   // ── Updates (with the stand-in updater folder) ──
   await tablet.getByRole('button', { name: /^Status/ }).click();

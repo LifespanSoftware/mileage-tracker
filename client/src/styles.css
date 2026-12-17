@@ -452,3 +452,28 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .commands { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
 .commands .stack { flex: 1; margin: 0; }
 .ai-read { display: grid; gap: 4px; margin: 8px 0; }
+
+/* ── Update available bar (admins): bright, on every screen, hidden per version ── */
+.updatebar {
+  position: sticky; top: 0; z-index: 9;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+  background: var(--kerb); color: #1f2326; font-size: 0.88rem;
+}
+.updatebar p { margin: 0; flex: 1 1 220px; min-width: 0; }
+.updatebar-news { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.updatebar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.updatebar .btn { text-decoration: none; }
+.updatebar .updatebar-go { background: #1f2326; color: #f2c230; border-color: #1f2326; }
+.updatebar .updatebar-more { background: transparent; color: #1f2326; border: 2px solid #1f2326; }
+.updatebar-hide {
+  width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #1f2326;
+  font-size: 1.4rem; line-height: 1; cursor: pointer;
+}
+.updatebar-hide:hover { background: rgba(0, 0, 0, 0.1); }
+.tabbar a { position: relative; }
+.update-dot {
+  position: absolute; top: 6px; left: calc(50% + 9px);
+  width: 9px; height: 9px; border-radius: 50%; background: var(--kerb); box-shadow: 0 0 0 2px var(--surface);
+}
+@media (min-width: 640px) { .updatebar-news { display: inline; white-space: normal; } .updatebar-news::before { content: ' · '; } }

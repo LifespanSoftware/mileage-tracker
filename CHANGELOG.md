@@ -19,6 +19,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   in the tab bar gets a yellow dot while it waits. Nobody else sees either.
 - The update status (`GET /api/admin/updates`, and the connector's
   `app_status`) includes `whatsNew`, read from the new version's changelog.
+- Mileage Tracker is kept out of search engines: it has no public pages.
+  Every page carries `<meta name="robots" content="noindex, nofollow">`,
+  every answer from the server has an `X-Robots-Tag: noindex, nofollow`
+  header, and `/robots.txt` says `Disallow: /` for every crawler.
 
 ### Try it
 
@@ -31,6 +35,11 @@ and this project follows [Semantic Versioning](https://semver.org/).
   app, until a newer version than that one comes out.
 - Look at the bar on a phone, in light and in dark mode, then sign in as
   someone who isn't an admin: they see no bar and no dot.
+- Open `/robots.txt` on the live site: it shows `User-agent: *` and
+  `Disallow: /`.
+- View the source of the sign-in page (and of the Claude connector's sign-in
+  page): it has `<meta name="robots" content="noindex, nofollow">`, and the
+  browser's network tab shows `X-Robots-Tag: noindex, nofollow` on it.
 
 ## [1.2.8] - 2026-12-11
 

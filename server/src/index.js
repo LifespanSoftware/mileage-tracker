@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { migrate, query, databaseFormat } from './db.js';
-import { HttpError, readJson, readRaw, sendJson, serveStatic } from './http.js';
+import { HttpError, readJson, readRaw, sendJson, sendRobots, serveStatic } from './http.js';
 import { hashPassword } from './auth.js';
 import { api, MAX_FILE_BYTES } from './api.js';
 import { startJobs } from './jobs.js';
@@ -66,6 +66,7 @@ async function handle(req, res) {
   if (await handleConnector(req, res, url, clientIp(req))) return;
 
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+  if (pathname === '/robots.txt') return sendRobots(res, req.method);
   if (!serveStatic(CLIENT_DIR, req, res, pathname)) throw new HttpError(404, 'Not found');
 }
 

@@ -24,6 +24,14 @@ function updateDir() {
   }));
   return dir;
 }
+// The app's own index.html and public files, as the server sends them, for the search engine checks.
+function clientDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mileage-client-'));
+  const client = path.join(here, '..', '..', 'client');
+  fs.copyFileSync(path.join(client, 'index.html'), path.join(dir, 'index.html'));
+  for (const f of fs.readdirSync(path.join(client, 'public'))) fs.copyFileSync(path.join(client, 'public', f), path.join(dir, f));
+  return dir;
+}
 const SUITES = [
   { file: 'api.test.mjs', db: 'mileage_test_api', port: 3181, env: admin },
   { file: 'fuel.test.mjs', db: 'mileage_test_fuel', port: 3182, env: { ADMIN_PASSWORD: 'first-admin-pass' } },
@@ -32,6 +40,7 @@ const SUITES = [
   { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: { ...admin, INSTALL_KIND: 'docker', UPDATE_CHECK_URL: 'http://127.0.0.1:3296/package.json' } },
   { file: 'knowledgebank.test.mjs', db: 'mileage_test_kb', port: 3188, env: { ...admin, KB_PORT: '3295', KNOWLEDGE_BANK_URL: 'http://127.0.0.1:3295/admin', KNOWLEDGE_BANK_KEY: 'kb_mileage_test' } },
   { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
+  { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,
     env: { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3184', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3194' },

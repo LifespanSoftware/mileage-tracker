@@ -517,10 +517,10 @@ const suggestionOut = (s) => ({ id: Number(s.id), kind: s.kind, title: s.title, 
 /** The update state for app_status: what's running and available, what the updater is doing, holds and kept versions. */
 async function updatesOut() {
   const u = await updateStatus();
-  if (!u.present) return { installedWith: u.kind, running: u.current?.version, latest: u.latest, available: u.available, howToUpdate: u.howTo, note: "This server can't update itself; request_update and request_rollback won't work here" };
+  if (!u.present) return { installedWith: u.kind, running: u.current?.version, latest: u.latest, available: u.available, whatsNew: u.whatsNew || '', howToUpdate: u.howTo, note: "This server can't update itself; request_update and request_rollback won't work here" };
   return {
     running: u.current?.version || VERSION,
-    latest: u.latest, available: u.available,
+    latest: u.latest, available: u.available, whatsNew: u.whatsNew || '',
     state: u.state, // idle, checking or installing
     progress: u.progress ? { kind: u.progress.kind, target: u.progress.target, step: u.progress.steps?.[u.progress.step] || '', startedAt: u.progress.startedAt } : null,
     requestWaiting: !!u.waiting, updaterAnswering: !u.updaterQuiet,

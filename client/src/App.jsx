@@ -19,6 +19,7 @@ import { ChangelogScreen } from './screens/Changelog.jsx';
 import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
 import { AlertsScreen, FeaturesScreen } from './screens/Alerts.jsx';
 import { setFeatures, useFeature } from './features.js';
+import { BANNER_HIDDEN_KEY, updateBanner } from './update-banner.js';
 
 const TABS = [
   { id: 'log', label: 'Log', icon: 'log' },
@@ -143,6 +144,7 @@ function Shell({ user, setUser, signOut }) {
     window.addEventListener('mt-site-settings', check);
     return () => window.removeEventListener('mt-site-settings', check);
   }, [user.isAdmin, rawRoute]);
+  const { banner, hide: hideBanner } = useUpdateNotice(user.isAdmin, rawRoute);
   const claimStartDay = meta.claimStartDay || 1;
   const tab = SUBPAGES[route] || (TABS.some((t) => t.id === route) ? route : 'log');
   const page = FOR_EVERYONE.includes(route) || (SUBPAGES[route] && user.isAdmin) ? route : tab;
@@ -154,6 +156,7 @@ function Shell({ user, setUser, signOut }) {
         <a className="syncbar syncbar-maintenance" href="#site-settings">Maintenance mode is on: only admins can use the server. Turn it off on Site settings.</a>
       )}
       <SyncBar status={status} pending={pending} />
+      {banner && <UpdateBar banner={banner} onHide={hideBanner} />}
       <main id="main">
         <CutoffReminders />
         {page === 'report-archive' && archiveOn && <ReportArchiveScreen back={() => go('more')} />}
@@ -182,9 +185,50 @@ function Shell({ user, setUser, signOut }) {
           <a key={t.id} href={`#${t.id}`} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined}>
             <NavIcon name={t.icon} />
             <span>{t.label}</span>
+            {t.id === 'more' && banner && <span className="update-dot" role="img" aria-label={`Update available: ${banner.newVersion}`} />}
           </a>
         ))}
       </nav>
+    </div>
+  );
+}
+
+// Admins only: whether a newer version is waiting, read on opening the app and every 10 minutes after, and again
+// after a visit to Status (where it may just have been installed). Hide lasts for that version only.
+function useUpdateNotice(isAdmin, route) {
+  const [u, setU] = useState(null);
+  const readHidden = () => { try { return localStorage.getItem(BANNER_HIDDEN_KEY); } catch { return null; } };
+  const [hidden, setHidden] = useState(readHidden);
+  const onStatus = route.split('?')[0] === 'status';
+  useEffect(() => {
+    if (!isAdmin) { setU(null); return undefined; }
+    let stop = false;
+    const read = () => api('GET', '/admin/updates').then((s) => { if (!stop) setU(s); }, () => {});
+    read();
+    const t = setInterval(read, 10 * 60 * 1000);
+    return () => { stop = true; clearInterval(t); };
+  }, [isAdmin, onStatus]);
+  const banner = isAdmin ? updateBanner(u, hidden, __APP_VERSION__) : null;
+  const hide = () => {
+    if (!banner) return;
+    try { localStorage.setItem(BANNER_HIDDEN_KEY, banner.key); } catch { /* hidden until the app is closed */ }
+    setHidden(banner.key);
+  };
+  return { banner, hide };
+}
+
+function UpdateBar({ banner, onHide }) {
+  return (
+    <div className="updatebar" role="status">
+      <p>
+        <strong>Update available: {banner.newVersion}</strong> (you have {banner.currentVersion})
+        {banner.whatsNew && <span className="updatebar-news">{banner.whatsNew}</span>}
+      </p>
+      <div className="updatebar-actions">
+        <a className="btn btn-small updatebar-go" href={banner.canInstall ? '#status?install=1' : '#status'}>{banner.canInstall ? 'Update now' : 'How to update'}</a>
+        <a className="btn btn-small updatebar-more" href={banner.newsUrl || '#status'} {...(banner.newsUrl ? { target: '_blank', rel: 'noreferrer' } : {})}>See what's new</a>
+        <button type="button" className="updatebar-hide" onClick={onHide} aria-label={`Hide until the version after ${banner.newVersion}`}>×</button>
+      </div>
     </div>
   );
 }

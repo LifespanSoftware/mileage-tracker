@@ -7,6 +7,31 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-17
+
+### Added
+
+- When a newer version is waiting, administrators see a bright bar at the
+  top of every screen: "Update available: 1.2.10 (you have 1.2.9)", the
+  first line of what's new in it, Update now (or How to update, on an
+  installation that can't update itself), See what's new (the changelog on
+  GitHub) and a × that hides it until the version after that one. Settings
+  in the tab bar gets a yellow dot while it waits. Nobody else sees either.
+- The update status (`GET /api/admin/updates`, and the connector's
+  `app_status`) includes `whatsNew`, read from the new version's changelog.
+
+### Try it
+
+- With a newer version waiting (the Status page's Updates panel says so),
+  open Log, Journeys and Settings as an admin: the yellow bar shows on each
+  with both versions and a line of what's new, and Settings has a yellow dot.
+- Press Update now on the bar: the Status page opens and asks "Update to
+  version …?"; press Cancel and nothing is installed.
+- Press × on the bar: it and the dot go, and stay gone after reloading the
+  app, until a newer version than that one comes out.
+- Look at the bar on a phone, in light and in dark mode, then sign in as
+  someone who isn't an admin: they see no bar and no dot.
+
 ## [1.2.8] - 2026-12-11
 
 ### Fixed

@@ -98,6 +98,8 @@ Then on the phone, open the site and choose **Add to Home Screen** (iPhone: Shar
 
 If you already run nginx or Traefik, proxy to the `app` container on port 3000 instead and set `TRUST_PROXY=true`.
 
+The app keeps itself out of search engines: every page has `<meta name="robots" content="noindex, nofollow">`, every answer has an `X-Robots-Tag: noindex, nofollow` header, and `/robots.txt` disallows everything. A proxy in front doesn't need to add anything.
+
 ## Using it
 
 | Tab | What it's for |
@@ -233,7 +235,8 @@ npm start
 ```bash
 cd client && npm test          # unit tests: claim maths, periods, receipt text, CSV export and import, PDF
 
-# API tests. Each suite gets a fresh database and its own server, so the user must be
+# API tests (including search.test.mjs, which fetches each page's HTML without running JavaScript and
+# checks it is kept out of search). Each suite gets a fresh database and its own server, so the user must be
 # allowed to create databases. Needs pg_dump/pg_restore of the same major version as the server.
 cd server && TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/postgres npm test
 

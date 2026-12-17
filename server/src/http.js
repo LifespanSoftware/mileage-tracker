@@ -14,6 +14,8 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Opener-Policy': 'same-origin',
+  // Nothing here is public: every page is the app or a sign-in, so search engines are told to leave it all out.
+  'X-Robots-Tag': 'noindex, nofollow',
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
     "worker-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; " +
@@ -28,6 +30,16 @@ export function sendHtml(res, status, html, { formAction = '' } = {}) {
     'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store',
   });
   res.end(html);
+}
+
+// No public pages, so no crawler is invited in (ADMIN_STANDARD.md, Search engines: kept out of search).
+const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
+
+export function sendRobots(res, method) {
+  res.writeHead(200, {
+    ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(ROBOTS_TXT), 'Cache-Control': 'public, max-age=3600',
+  });
+  res.end(method === 'HEAD' ? undefined : ROBOTS_TXT);
 }
 
 export function sendJson(res, status, body, extraHeaders = {}) {

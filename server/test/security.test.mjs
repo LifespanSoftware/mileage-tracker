@@ -10,8 +10,11 @@ const B = process.env.BASE || 'http://localhost:3000';
 const PW = process.env.ADMIN_PASSWORD;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+// Sign-in is limited to 20 attempts per address, so each section signs in from its own address
+// (the suite runs with TRUST_PROXY=true). Only the last section is about the limit itself.
+let from = '198.51.100.1';
 async function call(method, path, body, token) {
-  const r = await fetch(B + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(B + path, { method, headers: { 'content-type': 'application/json', 'x-forwarded-for': from, ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
   return { s: r.status, j };
 }
@@ -25,12 +28,23 @@ await call('POST', '/api/users', { username: 'dave', password: 'davepass1' }, ad
 await call('POST', '/api/users', { username: 'jo@example.com', password: 'jopass123' }, admin);
 
 // ── Password reset by email ──
+let message;
 let r = await call('POST', '/api/auth/forgot', { username: 'nobody@example.com' });
 ok(r.s === 200 && r.j.ok && (await noMail()), 'unknown account: same reply, no email');
 r = await call('POST', '/api/auth/forgot', { username: 'dave' });
 ok(r.s === 200 && (await noMail()), 'account without an email address: same reply, no email');
+const daveId = (await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'dave').id;
+ok((await call('PATCH', `/api/users/${daveId}`, { email: 'not an email' }, admin)).s === 400, 'a saved email has to look like one');
+r = await call('PATCH', `/api/users/${daveId}`, { email: 'Dave.Home@Example.com' }, admin);
+ok(r.s === 200 && r.j.user.email === 'dave.home@example.com', 'admin saves an email address for a plain username');
+r = await call('POST', '/api/auth/forgot', { username: 'dave' });
+message = await mail.next();
+ok(r.s === 200 && message.to === 'dave.home@example.com' && /#reset\?token=/.test(message.text), 'reset link goes to the saved email address');
+await call('PATCH', `/api/users/${daveId}`, { email: '' }, admin);
+r = await call('POST', '/api/auth/forgot', { username: 'dave' });
+ok(r.s === 200 && (await noMail()), 'no email once it is removed');
 r = await call('POST', '/api/auth/forgot', { username: 'Jo@Example.com' });
-let message = await mail.next();
+message = await mail.next();
 const link = /http:\/\/\S+#reset\?token=([\w-]+)/.exec(message.text);
 ok(r.s === 200 && message.to === 'jo@example.com' && link && link[0].startsWith(process.env.APP_URL || B), 'reset link emailed to the account');
 const token = link[1];
@@ -54,6 +68,7 @@ for (let i = 0; i < 4; i++) {
 ok(sent === 2, 'at most three reset emails an hour per account');
 
 // ── Two-step sign-in ──
+from = '198.51.100.2';
 r = await call('POST', '/api/auth/2fa/setup', {}, jo);
 const secret = r.j.secret;
 ok(r.s === 200 && /^[A-Z2-7]{32}$/.test(secret) && r.j.uri.startsWith('otpauth://totp/') && r.j.uri.includes(secret), 'setup returns a secret for the authenticator app');
@@ -91,6 +106,7 @@ const users = (await call('GET', '/api/users', null, admin)).j.users;
 const joRow = users.find((u) => u.username === 'jo@example.com');
 ok(joRow.twoFactor === true && !('totpSecret' in joRow) && !JSON.stringify(users).includes(joSecret), 'admins see who has it on, never the secret');
 // ── Passkeys ──
+from = '198.51.100.3';
 const sha = (b) => crypto.createHash('sha256').update(b).digest();
 const b64 = (b) => Buffer.from(b).toString('base64url');
 const pk = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -144,6 +160,7 @@ ok(r.j.user.twoFactor === false && (await login('jo@example.com', 'brand-new-pas
 ok((await call('GET', '/api/auth/passkeys', null, jo)).j.passkeys.length === 0, 'and the passkeys go with it');
 
 // ── Activity log ──
+from = '198.51.100.4';
 await call('DELETE', '/api/users/' + users.find((u) => u.username === 'dave').id, null, admin);
 ok((await call('GET', '/api/audit', null, jo)).s === 403, 'activity log is for admins');
 r = await call('GET', '/api/audit', null, admin);
@@ -167,6 +184,7 @@ ok(r.s === 200 && after[0].startsWith('backup.restore ') && after.includes('user
   'restoring a backup keeps the activity log and records the restore');
 
 // ── Sign-in attempts are limited per address, counted in the database ──
+from = '198.51.100.5';
 let blockedAt = 0;
 for (let i = 1; i <= 25 && !blockedAt; i++) if ((await login('admin@example.com', 'wrong-password')).s === 429) blockedAt = i;
 ok(blockedAt > 0, 'too many sign-in attempts from one address are refused');

@@ -110,6 +110,7 @@ export function publicUser(u) {
   return {
     id: u.id,
     username: u.username,
+    email: u.email || '',
     displayName: u.display_name,
     isAdmin: u.is_admin,
     isActive: u.is_active,

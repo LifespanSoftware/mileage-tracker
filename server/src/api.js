@@ -26,6 +26,15 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // A plain username or an email address.
 const USERNAME_RE = /^[a-z0-9._@+-]{3,100}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** An optional email address: '' for none. Throws if it's filled in but isn't one. */
+function cleanEmail(v) {
+  const email = str(v, 200).trim().toLowerCase();
+  if (email && !EMAIL_RE.test(email)) throw new HttpError(400, "That doesn't look like an email address");
+  return email;
+}
+/** Where a reset email for this account goes: the username if it's an address, else the saved email. */
+const resetAddress = (u) => (u.username.includes('@') ? u.username : u.email || '');
 const str = (v, max = 100) => String(v ?? '').slice(0, max);
 const checkPassword = (p) => {
   if (!p || String(p).length < 8) throw new HttpError(400, 'Password must be at least 8 characters');
@@ -160,7 +169,7 @@ api.get('/api/auth/options', async () => ({
 }));
 
 // ───────────────────────── Password reset by email ─────────────────────────
-// Only for accounts whose username is an email address. The reply never says whether the account exists.
+// For accounts whose username is an email address, or that have an email address saved. The reply never says whether the account exists.
 
 api.post('/api/auth/forgot', async ({ body, ip }) => {
   if (!mailConfigured() || !feature('passwordReset')) throw new HttpError(404, "Password reset by email isn't set up on this server. Ask your administrator.");
@@ -168,14 +177,15 @@ api.post('/api/auth/forgot', async ({ body, ip }) => {
   const username = str(body.username, 100).trim().toLowerCase();
   const { rows } = await query('SELECT * FROM users WHERE username = $1 AND is_active', [username]);
   const user = rows[0];
-  if (user && user.username.includes('@') && (await hit(`forgot-user:${user.id}`, RESET_USER_LIMIT.windowMs)) <= RESET_USER_LIMIT.limit) {
+  const to = user && resetAddress(user);
+  if (to && (await hit(`forgot-user:${user.id}`, RESET_USER_LIMIT.windowMs)) <= RESET_USER_LIMIT.limit) {
     const token = crypto.randomBytes(32).toString('base64url');
     await query(`INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1,$2, now() + make_interval(mins => $3))`,
       [sha256(token), user.id, RESET_TTL_MINUTES]);
     await audit(null, 'auth.password_reset_request', { target: user.username, ip });
     // Not awaited, so a slow mail server doesn't give away that there was an account to email.
     sendMail({
-      to: user.username,
+      to,
       subject: 'Reset your Mileage Tracker password',
       text: `Someone asked to reset the password for ${user.username} on Mileage Tracker.\n\n`
         + `Choose a new password here (the link works once, for ${RESET_TTL_MINUTES} minutes):\n${appUrl()}/#reset?token=${token}\n\n`
@@ -421,14 +431,15 @@ api.post('/api/users', async (req) => {
   const username = str(b.username, 100).trim().toLowerCase();
   if (!USERNAME_RE.test(username)) throw new HttpError(400, 'Use an email address or a username of letters, numbers and . _ -');
   checkPassword(b.password);
+  const email = cleanEmail(b.email);
   try {
     const vehicle = str(b.vehicle).trim();
     const user = await withTx(async (c) => {
       const { rows } = await c.query(
-        `INSERT INTO users (username, display_name, password_hash, is_admin, vehicle, must_change_password)
-         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        `INSERT INTO users (username, display_name, password_hash, is_admin, vehicle, must_change_password, email)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
         [username, str(b.displayName) || username, await hashPassword(String(b.password)), !!b.isAdmin, vehicle,
-         b.mustChangePassword !== false]
+         b.mustChangePassword !== false, email || null]
       );
       if (vehicle) {
         await c.query('INSERT INTO vehicles (id, user_id, name, client_updated_at) VALUES ($1,$2,$3,now())', [randomUUID(), rows[0].id, vehicle]);
@@ -529,6 +540,7 @@ api.patch('/api/users/:id', async (req) => {
   if (u.is_active && !isActive) bump = 1; // disabling signs them out everywhere
   // For someone who has lost their authenticator app and recovery codes.
   const resetTwoStep = !!b.resetTwoFactor && u.totp_enabled;
+  const email = b.email === undefined ? u.email || '' : cleanEmail(b.email);
 
   const { rows } = await query(
     `UPDATE users SET display_name=$1, vehicle=$2, is_admin=$3, is_active=$4, password_hash=$5,
@@ -536,9 +548,9 @@ api.patch('/api/users/:id', async (req) => {
        invited_at = CASE WHEN $5 <> password_hash THEN NULL ELSE invited_at END,
        totp_enabled = totp_enabled AND NOT $9, totp_secret = CASE WHEN $9 THEN NULL ELSE totp_secret END,
        recovery_codes = CASE WHEN $9 THEN '[]'::jsonb ELSE recovery_codes END,
-       updated_at=now() WHERE id=$7 RETURNING *`,
+       email=$10, updated_at=now() WHERE id=$7 RETURNING *`,
     [str(b.displayName ?? u.display_name), str(b.vehicle ?? u.vehicle), isAdmin, isActive, hash, bump, u.id,
-     !!b.password && u.id !== me.id, resetTwoStep]
+     !!b.password && u.id !== me.id, resetTwoStep, email || null]
   );
   if (resetTwoStep) {
     await query('DELETE FROM passkeys WHERE user_id=$1', [u.id]);
@@ -550,6 +562,7 @@ api.patch('/api/users/:id', async (req) => {
     isAdmin !== u.is_admin && (isAdmin ? 'made an admin' : 'no longer an admin'),
     isActive !== u.is_active && (isActive ? 'sign-in allowed' : 'sign-in blocked'),
     rows[0].display_name !== u.display_name && 'name changed',
+    email !== (u.email || '') && (email ? 'email address changed' : 'email address removed'),
   ].filter(Boolean);
   if (changes.length) await audit(me, 'user.update', { target: u.username, detail: { changes }, ip: req.ip });
   return { user: publicUser(rows[0]) };

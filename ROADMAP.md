@@ -25,13 +25,6 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 Nothing outstanding: the last items (going back holds automatic updates until resumed, refusing a version that can't read the database, and `request_rollback`) shipped in 1.2.7.
 
-## Accounts & security
-
-- **Password reset for plain-username accounts.** "Forgot your password?"
-  emails the username, so it only works when the username is an email
-  address. A separate, optional email address per user would cover the
-  rest; today an admin resets those passwords.
-
 ## Money & locale
 
 - **Multi-currency / non-GBP support.** Amounts, rates and formatting are

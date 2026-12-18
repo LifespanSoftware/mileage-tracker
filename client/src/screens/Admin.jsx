@@ -21,7 +21,7 @@ export function useLoad(path) {
 function UserForm({ user, me, onDone }) {
   const toast = useToast();
   const [f, setF] = useState({
-    username: '', password: '', displayName: user?.displayName || '', vehicle: user?.vehicle || '',
+    username: '', email: user?.email || '', password: '', displayName: user?.displayName || '', vehicle: user?.vehicle || '',
     isAdmin: user?.isAdmin || false, isActive: user ? user.isActive : true, mustChangePassword: true,
     resetTwoFactor: false,
   });
@@ -34,7 +34,7 @@ function UserForm({ user, me, onDone }) {
     setError(null);
     try {
       if (user) {
-        const body = { displayName: f.displayName, isAdmin: f.isAdmin, isActive: f.isActive };
+        const body = { displayName: f.displayName, email: f.email, isAdmin: f.isAdmin, isActive: f.isActive };
         if (f.password) body.password = f.password;
         if (f.resetTwoFactor) body.resetTwoFactor = true;
         await api('PATCH', `/users/${user.id}`, body);
@@ -71,6 +71,11 @@ function UserForm({ user, me, onDone }) {
         </Field>
       )}
       <Field label="Name">{(id) => <input id={id} value={f.displayName} onChange={set('displayName')} />}</Field>
+      {(user ? !user.username.includes('@') : !f.username.includes('@')) && (
+        <Field label="Email address" hint="Optional. Where Forgot your password? sends the reset link, as their username isn't an email address.">
+          {(id) => <input id={id} type="email" value={f.email} onChange={set('email')} autoCapitalize="none" autoComplete="off" spellCheck={false} />}
+        </Field>
+      )}
       {!user && (
         <Field label="Vehicle" hint="Optional. Their first vehicle; they can add more in Settings.">
           {(id) => <input id={id} value={f.vehicle} maxLength={100} onChange={set('vehicle')} placeholder="Ford Focus AB12 CDE" />}

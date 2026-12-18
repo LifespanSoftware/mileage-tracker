@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.9-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.10-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -13,7 +13,7 @@ A self-hosted, mobile-first app for logging business mileage and producing month
 - **More than one vehicle.** Keep a list of the vehicles you drive for work and pick one on each journey and fuel entry. The start reading carries on from that vehicle's last journey, and a report can cover all of them or just one.
 - **Spreadsheet export and import.** Download the journeys and fuel behind any report as CSV files for a spreadsheet or accounting software, and import journeys from a CSV file if you kept them in a spreadsheet before.
 - **No sign-up.** Sign in with an email address (or a plain username). Admins create accounts, reset passwords, disable or delete users. Anyone given a password by someone else must choose their own at first sign-in.
-- **Account security.** Optional two-step sign-in with any authenticator app (plus one-off recovery codes), "forgot my password" by email when you configure SMTP, sign-in attempt limits that survive restarts, and an activity log for admins of account and backup changes.
+- **Account security.** Optional two-step sign-in with any authenticator app (plus one-off recovery codes), and passkeys as a quicker, phishing-resistant alternative to the code, "forgot my password" by email when you configure SMTP, sign-in attempt limits that survive restarts, and an activity log for admins of account and backup changes.
 - **Claude connector.** Add the app to Claude as a custom connector by signing in on a web page (no token to paste). Claude can then check the app's status and errors, suggest improvements, and ask for changes that an admin approves in the app before anything happens.
 - **Backups** with `pg_dump` to the server, to S3 (or any S3-compatible storage), or both. Daily schedule, manual backups, download and one-click restore from the admin screen.
 
@@ -209,7 +209,7 @@ Everyone can open **What's new** from the version number at the bottom of Settin
   This also turns off two-step sign-in for that account.
 - **Add a person:** Settings → Users → Invite by email sends them a link to choose their own password (it works for 7 days; Send the invite again replaces it). Or Add user, then give them their username and password.
 - **Forgotten password:** with `SMTP_HOST` and `APP_URL` set, the sign-in screen shows "Forgot your password?", which emails a link that works once for an hour. It only works for accounts whose username is an email address; for anyone else, set a new password in Settings → Users.
-- **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".
+- **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. They can then add passkeys (fingerprint, face or screen lock) to sign in without typing a code; this needs the site on HTTPS (or localhost), and `APP_URL`'s host is the passkey's domain, so changing the address makes existing passkeys stop working. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".
 - **Signed-in devices:** each person sees where they're signed in under Settings → Signed-in devices, and can sign out one device or all the others. Sign out on a device ends its session on the server too.
 - **Who did what:** Settings → Activity log lists account and backup changes with who made them, when and from which address. It is kept for two years and survives a restore.
 - **Someone left:** untick "Can sign in" to keep their records, or delete the user to remove their journeys and rates too.
@@ -255,6 +255,7 @@ All three run on every push and pull request (`.github/workflows/ci.yml`).
 server/            Node API (built-in http, scrypt passwords, signed tokens; depends only on pg and nodemailer)
   src/api.js       Login, users, sync, backups endpoints
   src/totp.js      Authenticator-app codes for two-step sign-in
+  src/webauthn.js  Passkey (WebAuthn) checks, using Node's crypto
   src/ratelimit.js Attempt limits, counted in the database
   src/audit.js     Activity log
   src/errors.js    Error log
@@ -318,7 +319,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.9","database":1}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.10","database":1}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

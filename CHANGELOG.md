@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.10] - 2026-12-18
+
+### Added
+
+- Passkeys. With two-step sign-in on, Settings → Two-step sign-in has "Add a
+  passkey". At sign-in, after the password, "Use your passkey" asks for a
+  fingerprint, face or screen lock instead of a six-digit code. Passkeys
+  can't be used on a look-alike site, and the code still works as a
+  fallback. Removing one needs your password; turning two-step sign-in off
+  (yourself, or an administrator for you) removes them too. Adding and
+  removing are in the activity log.
+
+### Try it
+
+- In Settings, with two-step sign-in on, tap Add a passkey and confirm on
+  your phone or computer: it appears in the list with today's date.
+- Sign out and sign in again: after your password, Use your passkey signs
+  you in without a code.
+- Remove the passkey (it asks for your password): sign-in asks for a code
+  again.
+
 ## [1.2.9] - 2026-12-17
 
 ### Added

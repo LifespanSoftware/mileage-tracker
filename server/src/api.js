@@ -6,6 +6,7 @@ import { query, withTx } from './db.js';
 import { HttpError, createRouter, sendFile, sendBytes } from './http.js';
 import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js';
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
+import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from './webauthn.js';
 import { mailConfigured, appUrl, sendMail } from './mail.js';
 import { maintenanceOn, maintenanceMessage, feature, features } from './settings.js';
 import { audit } from './audit.js';
@@ -58,12 +59,65 @@ async function checkSecondStep(user, code) {
   return null;
 }
 
+// ───────────────────────── Passkeys ─────────────────────────
+const CHALLENGE_MINUTES = 5;
+
+/** The site's domain as the browser sees it: from the site address if set, else the Host header. */
+function rpIdFor(host) {
+  try { if (appUrl()) return new URL(appUrl()).hostname; } catch { /* fall through */ }
+  return String(host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+}
+
+async function newPasskeyChallenge(userId, purpose) {
+  const challenge = newChallenge();
+  await query('DELETE FROM passkey_challenges WHERE expires_at < now()');
+  await query(`INSERT INTO passkey_challenges (challenge, user_id, purpose, expires_at) VALUES ($1,$2,$3, now() + make_interval(mins => $4))`,
+    [challenge, userId, purpose, CHALLENGE_MINUTES]);
+  return challenge;
+}
+
+/** The challenge a browser answers with, used once. */
+async function takePasskeyChallenge(userId, purpose, answer) {
+  const challenge = String(Buffer.from(String(answer?.clientDataJSON || ''), 'base64url').toString('utf8').match(/"challenge":"([\w-]+)"/)?.[1] || '');
+  const { rows } = await query(
+    'DELETE FROM passkey_challenges WHERE challenge=$1 AND user_id=$2 AND purpose=$3 AND expires_at > now() RETURNING challenge', [challenge, userId, purpose]);
+  if (!rows[0]) throw new PasskeyError('That passkey request has expired. Try again.');
+  return challenge;
+}
+
+async function passkeySignInOptions(user, host) {
+  const { rows } = await query('SELECT credential_id FROM passkeys WHERE user_id=$1', [user.id]);
+  if (!rows.length) return null;
+  return {
+    challenge: await newPasskeyChallenge(user.id, 'login'), rpId: rpIdFor(host), userVerification: 'required', timeout: 120000,
+    allowCredentials: rows.map((r) => ({ type: 'public-key', id: r.credential_id })),
+  };
+}
+
+/** Check a passkey answer for sign-in. Returns true, or false when it doesn't check out. */
+async function checkPasskey(user, answer, host) {
+  const key = `2fa:${user.id}`;
+  await refuseIfOver(key, CODE_LIMIT);
+  try {
+    const { rows } = await query('SELECT * FROM passkeys WHERE user_id=$1 AND credential_id=$2', [user.id, String(answer?.id || '')]);
+    if (!rows[0]) throw new PasskeyError("That passkey isn't on this account");
+    const challenge = await takePasskeyChallenge(user.id, 'login', answer);
+    const counter = verifyAssertion(answer, rows[0], { challenge, rpId: rpIdFor(host) });
+    await query('UPDATE passkeys SET counter=$2, last_used_at=now() WHERE id=$1', [rows[0].id, counter]);
+    return true;
+  } catch (e) {
+    if (!(e instanceof PasskeyError)) throw e;
+    await hit(key, CODE_LIMIT.windowMs);
+    return false;
+  }
+}
+
 /**
  * Check a username, password and (if the account uses it) two-step code, with the usual attempt limits.
  * Returns { user }, or { error, twoFactorRequired } when it isn't enough to sign in. Used by the app's
  * sign-in and by the connector's sign-in page.
  */
-export async function checkSignIn({ username: rawName, password: rawPassword, code, ip }) {
+export async function checkSignIn({ username: rawName, password: rawPassword, code, passkey, host, ip }) {
   await limitAttempts(`login:${ip}`, LOGIN_LIMIT);
   const username = str(rawName, 100).trim().toLowerCase();
   const password = String(rawPassword || '');
@@ -73,7 +127,14 @@ export async function checkSignIn({ username: rawName, password: rawPassword, co
   const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
   if (!user || !ok || !user.is_active) return { error: 'Wrong username or password' };
   if (user.totp_enabled) {
-    if (!code) return { error: 'Enter the code from your authenticator app', twoFactorRequired: true };
+    if (passkey) {
+      if (await checkPasskey(user, passkey, host)) return { user };
+      return { error: "That passkey didn't work. Try again, or use a code.", twoFactorRequired: true, passkeyOptions: await passkeySignInOptions(user, host) };
+    }
+    if (!code) {
+      const passkeyOptions = await passkeySignInOptions(user, host);
+      return { error: passkeyOptions ? 'Use your passkey, or enter a code from your authenticator app' : 'Enter the code from your authenticator app', twoFactorRequired: true, passkeyOptions };
+    }
     const used = await checkSecondStep(user, code);
     if (!used) return { error: "That code isn't right. Check the app and try again.", twoFactorRequired: true };
     if (used === 'recovery') await audit(user, 'auth.recovery_code_used', { target: user.username, ip });
@@ -83,9 +144,9 @@ export async function checkSignIn({ username: rawName, password: rawPassword, co
 
 api.post('/api/auth/login', async (req) => {
   const { body, ip } = req;
-  const { user, error, twoFactorRequired } = await checkSignIn({ ...body, ip });
+  const { user, error, twoFactorRequired, passkeyOptions } = await checkSignIn({ ...body, ip, host: req.headers.host });
   // An error status, so a copy of the app from before two-step sign-in shows the message rather than signing in.
-  if (twoFactorRequired) return { status: 401, body: { error, twoFactorRequired: true } };
+  if (twoFactorRequired) return { status: 401, body: { error, twoFactorRequired: true, passkey: passkeyOptions || undefined } };
   if (error) throw new HttpError(401, error);
   // During maintenance only admins get in.
   if (maintenanceOn() && !user.is_admin) return { status: 503, body: { error: maintenanceMessage(), maintenance: true } };
@@ -263,12 +324,69 @@ api.post('/api/auth/2fa/enable', async (req) => {
   return { user: publicUser(rows[0]), recoveryCodes: codes.map((c) => c.match(/.{4}/g).join('-')) };
 });
 
+// ───────────────────────── Passkeys: manage ─────────────────────────
+// A passkey takes the place of the authenticator code, so two-step sign-in has to be on (it also gives recovery codes).
+
+const passkeyOut = (r) => ({ id: r.id, name: r.name, createdAt: r.created_at, lastUsedAt: r.last_used_at });
+
+api.get('/api/auth/passkeys', async (req) => {
+  const me = await authenticate(req);
+  const { rows } = await query('SELECT * FROM passkeys WHERE user_id=$1 ORDER BY created_at', [me.id]);
+  return { passkeys: rows.map(passkeyOut) };
+});
+
+api.post('/api/auth/passkeys/options', async (req) => {
+  const me = await authenticate(req);
+  if (!me.totp_enabled) throw new HttpError(400, 'Turn on two-step sign-in first');
+  const { rows } = await query('SELECT credential_id FROM passkeys WHERE user_id=$1', [me.id]);
+  return {
+    challenge: await newPasskeyChallenge(me.id, 'register'),
+    rp: { id: rpIdFor(req.headers.host), name: 'Mileage Tracker' },
+    user: { id: Buffer.from(me.id).toString('base64url'), name: me.username, displayName: me.display_name || me.username },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+    attestation: 'none', timeout: 120000,
+    excludeCredentials: rows.map((r) => ({ type: 'public-key', id: r.credential_id })),
+  };
+});
+
+api.post('/api/auth/passkeys', async (req) => {
+  const me = await authenticate(req);
+  if (!me.totp_enabled) throw new HttpError(400, 'Turn on two-step sign-in first');
+  const { passkey } = req.body;
+  try {
+    const challenge = await takePasskeyChallenge(me.id, 'register', passkey);
+    const made = verifyRegistration(passkey, { challenge, rpId: rpIdFor(req.headers.host) });
+    const { rows } = await query(
+      `INSERT INTO passkeys (user_id, credential_id, public_key, counter, name) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (credential_id) DO NOTHING RETURNING *`,
+      [me.id, made.credentialId, made.publicKey, made.counter, str(req.body.name, 60).trim() || 'Passkey']);
+    if (!rows[0]) throw new HttpError(400, 'That passkey is already registered');
+    await audit(me, 'auth.passkey_add', { target: me.username, ip: req.ip });
+    return passkeyOut(rows[0]);
+  } catch (e) {
+    if (e instanceof PasskeyError) throw new HttpError(400, e.message);
+    throw e;
+  }
+});
+
+api.delete('/api/auth/passkeys/:id', async (req) => {
+  const me = await authenticate(req);
+  await needPassword(me, req.body?.password);
+  if (!UUID_RE.test(req.params.id)) throw new HttpError(404, 'Passkey not found');
+  const { rows } = await query('DELETE FROM passkeys WHERE id=$1 AND user_id=$2 RETURNING id', [req.params.id, me.id]);
+  if (!rows[0]) throw new HttpError(404, 'Passkey not found');
+  await audit(me, 'auth.passkey_remove', { target: me.username, ip: req.ip });
+  return { ok: true };
+});
+
 api.post('/api/auth/2fa/disable', async (req) => {
   const me = await authenticate(req);
   await needPassword(me, req.body.password);
   const { rows } = await query(
     `UPDATE users SET totp_enabled=false, totp_secret=NULL, totp_last_step=0, recovery_codes='[]'::jsonb, updated_at=now()
      WHERE id=$1 RETURNING *`, [me.id]);
+  await query('DELETE FROM passkeys WHERE user_id=$1', [me.id]);
   await clearAttempts(`2fa:${me.id}`);
   if (me.totp_enabled) await audit(me, 'auth.2fa_disable', { target: me.username, ip: req.ip });
   return { user: publicUser(rows[0]) };
@@ -422,7 +540,10 @@ api.patch('/api/users/:id', async (req) => {
     [str(b.displayName ?? u.display_name), str(b.vehicle ?? u.vehicle), isAdmin, isActive, hash, bump, u.id,
      !!b.password && u.id !== me.id, resetTwoStep]
   );
-  if (resetTwoStep) await clearAttempts(`2fa:${u.id}`);
+  if (resetTwoStep) {
+    await query('DELETE FROM passkeys WHERE user_id=$1', [u.id]);
+    await clearAttempts(`2fa:${u.id}`);
+  }
   const changes = [
     b.password && 'password reset',
     resetTwoStep && 'two-step sign-in turned off',

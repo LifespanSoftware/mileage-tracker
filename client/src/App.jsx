@@ -3,6 +3,7 @@ import { ReportArchiveScreen } from './screens/ReportArchive.jsx';
 import { CompanyDatesScreen } from './screens/CompanyDates.jsx';
 import { CutoffReminders } from './PeriodSettings.jsx';
 import { api, session, onSignedOut, OfflineError } from './api.js';
+import { passkeysSupported, usePasskey, passkeyErrorText } from './passkey.js';
 import { store, useStore } from './store.js';
 import { startAutoSync, stopAutoSync, sync } from './sync.js';
 import { Field, KeyboardShortcuts, NavIcon, ToastProvider } from './ui.jsx';
@@ -253,6 +254,7 @@ function Login({ onLogin, expiredFor }) {
   const [needCode, setNeedCode] = useState(false);
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState(null);
+  const [passkeyOptions, setPasskeyOptions] = useState(null);
   const [canReset, setCanReset] = useState(false);
   const [maintenance, setMaintenance] = useState(null);
   const [forgot, setForgot] = useState(false);
@@ -260,19 +262,20 @@ function Login({ onLogin, expiredFor }) {
     api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setMaintenance(o?.maintenance || null); }, () => {});
   }, []);
 
-  async function submit(e) {
-    e.preventDefault();
+  async function submit(e, passkey) {
+    e?.preventDefault();
     setBusy(true);
     setError(null);
     setCodeError(null);
     try {
-      const { token, user } = await api('POST', '/auth/login', { username, password, code: needCode ? code.trim() : undefined });
+      const { token, user } = await api('POST', '/auth/login', { username, password, code: needCode && !passkey ? code.trim() : undefined, passkey });
       session.save(token, user);
       onLogin(user);
     } catch (err) {
       if (err.data?.twoFactorRequired) {
         if (needCode) setCodeError(err.message);
         setNeedCode(true);
+        setPasskeyOptions(err.data.passkey || null);
       } else {
         setNeedCode(false);
         setCode('');
@@ -281,6 +284,18 @@ function Login({ onLogin, expiredFor }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function signInWithPasskey() {
+    setCodeError(null);
+    let answer;
+    try {
+      answer = await usePasskey(passkeyOptions);
+    } catch (err) {
+      setCodeError(passkeyErrorText(err));
+      return;
+    }
+    await submit(null, answer);
   }
 
   if (forgot) return <ForgotPassword username={username} onBack={() => setForgot(false)} />;
@@ -305,6 +320,9 @@ function Login({ onLogin, expiredFor }) {
         <Field label="Password" error={error}>
           {(id) => <input id={id} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />}
         </Field>
+        {needCode && passkeyOptions && passkeysSupported() && (
+          <button type="button" className="btn btn-primary btn-block" onClick={signInWithPasskey} disabled={busy}>Use your passkey</button>
+        )}
         {needCode && (
           <Field label="Code from your authenticator app" hint="Or one of your recovery codes" error={codeError}>
             {(id) => <input id={id} value={code} onChange={(e) => setCode(e.target.value)} inputMode="text" autoComplete="one-time-code" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus />}

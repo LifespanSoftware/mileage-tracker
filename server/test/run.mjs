@@ -49,6 +49,7 @@ const SUITES = [
 
 let failed = await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'totp.test.mjs')]);
+failed += await run(process.execPath, [path.join(here, 'webauthn.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'updater.test.mjs')]);
 for (const suite of SUITES) {
   console.log(`\n── ${suite.file} ──`);

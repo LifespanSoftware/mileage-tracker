@@ -31,8 +31,6 @@ Nothing outstanding: the last items (going back holds automatic updates until re
   emails the username, so it only works when the username is an email
   address. A separate, optional email address per user would cover the
   rest; today an admin resets those passwords.
-- **Passkeys.** Two-step sign-in uses authenticator-app codes. Passkeys
-  (WebAuthn) would be phishing-resistant and quicker on a phone.
 
 ## Money & locale
 

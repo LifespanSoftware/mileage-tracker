@@ -24,12 +24,23 @@ await call('POST', '/api/users', { username: 'dave', password: 'davepass1' }, ad
 await call('POST', '/api/users', { username: 'jo@example.com', password: 'jopass123' }, admin);
 
 // ── Password reset by email ──
+let message;
 let r = await call('POST', '/api/auth/forgot', { username: 'nobody@example.com' });
 ok(r.s === 200 && r.j.ok && (await noMail()), 'unknown account: same reply, no email');
 r = await call('POST', '/api/auth/forgot', { username: 'dave' });
 ok(r.s === 200 && (await noMail()), 'account without an email address: same reply, no email');
+const daveId = (await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'dave').id;
+ok((await call('PATCH', `/api/users/${daveId}`, { email: 'not an email' }, admin)).s === 400, 'a saved email has to look like one');
+r = await call('PATCH', `/api/users/${daveId}`, { email: 'Dave.Home@Example.com' }, admin);
+ok(r.s === 200 && r.j.user.email === 'dave.home@example.com', 'admin saves an email address for a plain username');
+r = await call('POST', '/api/auth/forgot', { username: 'dave' });
+message = await mail.next();
+ok(r.s === 200 && message.to === 'dave.home@example.com' && /#reset\?token=/.test(message.text), 'reset link goes to the saved email address');
+await call('PATCH', `/api/users/${daveId}`, { email: '' }, admin);
+r = await call('POST', '/api/auth/forgot', { username: 'dave' });
+ok(r.s === 200 && (await noMail()), 'no email once it is removed');
 r = await call('POST', '/api/auth/forgot', { username: 'Jo@Example.com' });
-let message = await mail.next();
+message = await mail.next();
 const link = /http:\/\/\S+#reset\?token=([\w-]+)/.exec(message.text);
 ok(r.s === 200 && message.to === 'jo@example.com' && link && link[0].startsWith(process.env.APP_URL || B), 'reset link emailed to the account');
 const token = link[1];

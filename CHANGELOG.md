@@ -17,6 +17,13 @@ and this project follows [Semantic Versioning](https://semver.org/).
   so those accounts no longer need an administrator to reset the password.
   The reply to the sign-in screen is the same whether or not an address is
   saved. Accounts whose username is an email address work as before.
+- Passkeys. With two-step sign-in on, Settings → Two-step sign-in has "Add a
+  passkey". At sign-in, after the password, "Use your passkey" asks for a
+  fingerprint, face or screen lock instead of a six-digit code. Passkeys
+  can't be used on a look-alike site, and the code still works as a
+  fallback. Removing one needs your password; turning two-step sign-in off
+  (yourself, or an administrator for you) removes them too. Adding and
+  removing are in the activity log.
 
 ### Try it
 
@@ -26,6 +33,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Clear the email address and ask again: no email is sent, and the sign-in
   screen gives the same reply.
 - Enter something that isn't an email address: it is refused.
+- In Settings, with two-step sign-in on, tap Add a passkey and confirm on
+  your phone or computer: it appears in the list with today's date.
+- Sign out and sign in again: after your password, Use your passkey signs
+  you in without a code.
+- Remove the passkey (it asks for your password): sign-in asks for a code
+  again.
 
 ## [1.2.9] - 2026-12-17
 

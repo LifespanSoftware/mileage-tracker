@@ -150,6 +150,26 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NOT NULL DEFAULT 0;         -- a code can't be used twice
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes JSONB NOT NULL DEFAULT '[]'::jsonb; -- SHA-256 hashes, each usable once
 
+-- Passkeys (WebAuthn), as an alternative to the authenticator code at sign-in. public_key is SPKI DER.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key    BYTEA NOT NULL,
+  counter       BIGINT NOT NULL DEFAULT 0,
+  name          TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
+-- One-time challenges for registering and signing in with a passkey. Each is used once.
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+  challenge   TEXT PRIMARY KEY,
+  user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL,
+  expires_at  TIMESTAMPTZ NOT NULL
+);
+
 -- Emailed password reset links. Only a hash of the token is stored.
 CREATE TABLE IF NOT EXISTS password_resets (
   token_hash  TEXT PRIMARY KEY,

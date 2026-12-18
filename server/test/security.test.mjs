@@ -3,14 +3,18 @@
 // SMTP_HOST=127.0.0.1 SMTP_PORT=<port> (this test listens there), then:
 //   BASE=http://localhost:3000 ADMIN_PASSWORD=... SMTP_PORT=... node server/test/security.test.mjs
 import { startSmtpSink } from './smtp-sink.mjs';
+import crypto from 'node:crypto';
 import { codeAt, currentStep } from '../src/totp.js';
 
 const B = process.env.BASE || 'http://localhost:3000';
 const PW = process.env.ADMIN_PASSWORD;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+// Sign-in is limited to 20 attempts per address, so each section signs in from its own address
+// (the suite runs with TRUST_PROXY=true). Only the last section is about the limit itself.
+let from = '198.51.100.1';
 async function call(method, path, body, token) {
-  const r = await fetch(B + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(B + path, { method, headers: { 'content-type': 'application/json', 'x-forwarded-for': from, ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
   return { s: r.status, j };
 }
@@ -64,6 +68,7 @@ for (let i = 0; i < 4; i++) {
 ok(sent === 2, 'at most three reset emails an hour per account');
 
 // ── Two-step sign-in ──
+from = '198.51.100.2';
 r = await call('POST', '/api/auth/2fa/setup', {}, jo);
 const secret = r.j.secret;
 ok(r.s === 200 && /^[A-Z2-7]{32}$/.test(secret) && r.j.uri.startsWith('otpauth://totp/') && r.j.uri.includes(secret), 'setup returns a secret for the authenticator app');
@@ -100,10 +105,62 @@ await call('POST', '/api/auth/2fa/enable', { code: codeAt(joSecret, currentStep(
 const users = (await call('GET', '/api/users', null, admin)).j.users;
 const joRow = users.find((u) => u.username === 'jo@example.com');
 ok(joRow.twoFactor === true && !('totpSecret' in joRow) && !JSON.stringify(users).includes(joSecret), 'admins see who has it on, never the secret');
+// ── Passkeys ──
+from = '198.51.100.3';
+const sha = (b) => crypto.createHash('sha256').update(b).digest();
+const b64 = (b) => Buffer.from(b).toString('base64url');
+const pk = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const credId = crypto.randomBytes(16);
+r = await call('POST', '/api/auth/passkeys/options', {}, dave);
+ok(r.s === 400, 'passkeys need two-step sign-in to be on first');
+const opts = (await call('POST', '/api/auth/passkeys/options', {}, jo)).j;
+const rpId = opts.rp.id;
+const originOf = `https://${rpId}`;
+const authData = (flags, counter, attested) => {
+  const head = Buffer.concat([sha(rpId), Buffer.from([flags]), Buffer.alloc(4)]);
+  head.writeUInt32BE(counter, 33);
+  if (!attested) return head;
+  const len = Buffer.alloc(2); len.writeUInt16BE(credId.length);
+  return Buffer.concat([head, Buffer.alloc(16), len, credId, Buffer.from([0xa0])]);
+};
+const created = (challenge, name) => ({ name, passkey: {
+  id: b64(credId), clientDataJSON: b64(JSON.stringify({ type: 'webauthn.create', challenge, origin: originOf })),
+  authenticatorData: b64(authData(0x45, 0, true)), publicKey: b64(pk.publicKey.export({ type: 'spki', format: 'der' })), algorithm: -7 } });
+ok((await call('POST', '/api/auth/passkeys', created('not-a-real-challenge', 'x'), jo)).s === 400, 'a passkey with an unknown challenge is refused');
+r = await call('POST', '/api/auth/passkeys', created(opts.challenge, 'Test phone'), jo);
+ok(r.s === 200 && r.j.name === 'Test phone', 'a passkey is added');
+ok((await call('POST', '/api/auth/passkeys', created(opts.challenge, 'again'), jo)).s === 400, 'a challenge works once');
+ok((await call('GET', '/api/auth/passkeys', null, jo)).j.passkeys.length === 1, 'the passkey is listed');
+const passkeyId = r.j.id;
+r = await login('jo@example.com', 'brand-new-pass');
+const offer = r.j.passkey;
+ok(r.s === 401 && r.j.twoFactorRequired && offer?.challenge && offer.rpId === rpId && offer.allowCredentials[0].id === b64(credId), 'sign-in offers the passkey');
+const signIn = async (challenge, counter, key = pk.privateKey) => {
+  const cd = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin: originOf }));
+  const ad = authData(0x05, counter, false);
+  return { id: b64(credId), clientDataJSON: b64(cd), authenticatorData: b64(ad), signature: b64(crypto.sign('sha256', Buffer.concat([ad, sha(cd)]), key)) };
+};
+const withPasskey = (passkey) => call('POST', '/api/auth/login', { username: 'jo@example.com', password: 'brand-new-pass', passkey });
+ok((await withPasskey(await signIn(offer.challenge, 1, crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey))).s === 401, 'a passkey signed with another key is refused');
+const offer2 = (await login('jo@example.com', 'brand-new-pass')).j.passkey;
+const good = await signIn(offer2.challenge, 1);
+r = await withPasskey(good);
+ok(r.s === 200 && r.j.token, 'password and passkey sign in');
+ok((await withPasskey(good)).s === 401, 'the same passkey answer cannot be used twice');
+ok((await call('GET', '/api/auth/passkeys', null, r.j.token)).j.passkeys[0].lastUsedAt, 'the passkey records when it was last used');
+ok((await call('DELETE', '/api/auth/passkeys/' + passkeyId, { password: 'nope' }, jo)).s === 400, 'removing a passkey needs the password');
+ok((await call('DELETE', '/api/auth/passkeys/' + passkeyId, { password: 'brand-new-pass' }, jo)).s === 200, 'a passkey is removed');
+ok(!(await login('jo@example.com', 'brand-new-pass')).j.passkey, 'with no passkeys, sign-in only asks for a code');
+// An admin turning two-step off takes the passkeys with it.
+const opts2 = (await call('POST', '/api/auth/passkeys/options', {}, jo)).j;
+await call('POST', '/api/auth/passkeys', created(opts2.challenge, 'Second'), jo);
+
 r = await call('PATCH', '/api/users/' + joRow.id, { resetTwoFactor: true }, admin);
 ok(r.j.user.twoFactor === false && (await login('jo@example.com', 'brand-new-pass')).s === 200, 'admin turns two-step sign-in off for a user');
+ok((await call('GET', '/api/auth/passkeys', null, jo)).j.passkeys.length === 0, 'and the passkeys go with it');
 
 // ── Activity log ──
+from = '198.51.100.4';
 await call('DELETE', '/api/users/' + users.find((u) => u.username === 'dave').id, null, admin);
 ok((await call('GET', '/api/audit', null, jo)).s === 403, 'activity log is for admins');
 r = await call('GET', '/api/audit', null, admin);
@@ -127,6 +184,7 @@ ok(r.s === 200 && after[0].startsWith('backup.restore ') && after.includes('user
   'restoring a backup keeps the activity log and records the restore');
 
 // ── Sign-in attempts are limited per address, counted in the database ──
+from = '198.51.100.5';
 let blockedAt = 0;
 for (let i = 1; i <= 25 && !blockedAt; i++) if ((await login('admin@example.com', 'wrong-password')).s === 429) blockedAt = i;
 ok(blockedAt > 0, 'too many sign-in attempts from one address are refused');

@@ -1,6 +1,7 @@
 // Settings panel for two-step sign-in (a code from an authenticator app as well as the password).
 import { useEffect, useState } from 'react';
 import { api, saveBlob, OfflineError } from './api.js';
+import { passkeysSupported, createPasskey, passkeyErrorText } from './passkey.js';
 import { Field, Sheet, useToast } from './ui.jsx';
 
 const errText = (e) => (e instanceof OfflineError ? 'Connect to the internet to change two-step sign-in' : e.message);
@@ -118,6 +119,80 @@ function TurnOff({ onUser, onDone }) {
   );
 }
 
+function Passkeys() {
+  const toast = useToast();
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [removing, setRemoving] = useState(null);
+  const [password, setPassword] = useState('');
+  const load = () => api('GET', '/auth/passkeys').then((r) => setList(r.passkeys), (e) => setError(errText(e)));
+  useEffect(() => { load(); }, []);
+
+  async function add() {
+    setError(null);
+    setBusy(true);
+    try {
+      const options = await api('POST', '/auth/passkeys/options', {});
+      const passkey = await createPasskey(options);
+      const guess = navigator.userAgentData?.platform || (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'This device');
+      await api('POST', '/auth/passkeys', { passkey, name: guess });
+      toast('Passkey added');
+      await load();
+    } catch (e) {
+      setError(e.status ? errText(e) : passkeyErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(e) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api('DELETE', `/auth/passkeys/${removing}`, { password });
+      toast('Passkey removed');
+      setRemoving(null);
+      setPassword('');
+      await load();
+    } catch (err) {
+      setError(errText(err));
+    }
+  }
+
+  return (
+    <div className="mt">
+      <h3 className="panel-subtitle">Passkeys</h3>
+      <p className="muted small">Sign in with your fingerprint, face or screen lock instead of typing a code. Quicker, and can't be tricked by a fake site.</p>
+      {list?.length > 0 && (
+        <ul className="plain" data-testid="passkeys">
+          {list.map((p) => (
+            <li key={p.id}>
+              {p.name} <span className="muted small">added {new Date(p.createdAt).toLocaleDateString('en-GB')}{p.lastUsedAt ? `, last used ${new Date(p.lastUsedAt).toLocaleDateString('en-GB')}` : ''}</span>{' '}
+              <button type="button" className="link-btn" onClick={() => { setRemoving(p.id); setError(null); }}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {removing && (
+        <form onSubmit={remove} noValidate>
+          <Field label="Your password, to remove it" error={error}>
+            {(id) => <input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
+          </Field>
+          <div className="btn-row">
+            <button type="submit" className="btn btn-primary" disabled={!password}>Remove passkey</button>
+            <button type="button" className="btn btn-quiet" onClick={() => { setRemoving(null); setPassword(''); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {!removing && error && <p className="field-error" role="alert">{error}</p>}
+      {passkeysSupported()
+        ? <button type="button" className="btn btn-quiet" onClick={add} disabled={busy}>{busy ? 'Waiting for your device…' : 'Add a passkey'}</button>
+        : <p className="muted small">This browser can't make passkeys.</p>}
+    </div>
+  );
+}
+
 export function TwoStepPanel({ user, onUser }) {
   const [open, setOpen] = useState(null);
   return (
@@ -125,8 +200,9 @@ export function TwoStepPanel({ user, onUser }) {
       <h2 className="panel-title">Two-step sign-in</h2>
       {user.twoFactor ? (
         <>
-          <p>On. Signing in needs your password and a code from your authenticator app.</p>
+          <p>On. Signing in needs your password and a code from your authenticator app, or a passkey.</p>
           <button type="button" className="btn btn-quiet" onClick={() => setOpen('off')}>Turn off</button>
+          <Passkeys />
         </>
       ) : (
         <>

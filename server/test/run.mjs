@@ -43,12 +43,13 @@ const SUITES = [
   { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,
-    env: { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3184', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3194' },
+    env: { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3184', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3194', TRUST_PROXY: 'true' },
   },
 ];
 
 let failed = await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'totp.test.mjs')]);
+failed += await run(process.execPath, [path.join(here, 'webauthn.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'updater.test.mjs')]);
 for (const suite of SUITES) {
   console.log(`\n── ${suite.file} ──`);

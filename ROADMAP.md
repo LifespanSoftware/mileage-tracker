@@ -25,11 +25,6 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 Nothing outstanding: the last items (going back holds automatic updates until resumed, refusing a version that can't read the database, and `request_rollback`) shipped in 1.2.7.
 
-## Accounts & security
-
-- **Passkeys.** Two-step sign-in uses authenticator-app codes. Passkeys
-  (WebAuthn) would be phishing-resistant and quicker on a phone.
-
 ## Money & locale
 
 - **Multi-currency / non-GBP support.** Amounts, rates and formatting are

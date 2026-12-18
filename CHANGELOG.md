@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.10] - 2026-12-18
+
+### Added
+
+- An optional email address for each account. Administrators can set it
+  under Settings → Users (Add user or Edit) for anyone whose username isn't
+  an email address. "Forgot your password?" now emails the reset link to it,
+  so those accounts no longer need an administrator to reset the password.
+  The reply to the sign-in screen is the same whether or not an address is
+  saved. Accounts whose username is an email address work as before.
+
+### Try it
+
+- Settings → Users → Edit someone with a plain username: add an email
+  address, save, then use "Forgot your password?" with their username. The
+  reset link arrives at that address.
+- Clear the email address and ask again: no email is sent, and the sign-in
+  screen gives the same reply.
+- Enter something that isn't an email address: it is refused.
+
 ## [1.2.9] - 2026-12-17
 
 ### Added

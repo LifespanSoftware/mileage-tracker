@@ -317,3 +317,6 @@ CREATE TABLE IF NOT EXISTS alerts (
   emailed_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS alerts_by_key ON alerts (key, id DESC);
+
+-- Optional email address for password reset, for accounts whose username isn't one.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;

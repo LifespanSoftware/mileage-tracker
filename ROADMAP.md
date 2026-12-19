@@ -27,10 +27,6 @@ Nothing outstanding: the last items (going back holds automatic updates until re
 
 ## Money & locale
 
-- **Multi-currency / non-GBP support.** Amounts, rates and formatting are
-  hardcoded to GBP and `en-GB` (`client/src/util.js`, `client/src/pdf.js`:
-  `£`, "pence per mile"). Supporting other currencies would need a
-  per-user or per-org currency setting threaded through calc, PDF and UI.
 - **Localization (i18n).** All UI strings and the generated PDF are English
   only; there's no translation layer.
 

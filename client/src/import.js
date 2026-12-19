@@ -40,7 +40,7 @@ const COLUMNS = {
   start: ['start odometer', 'start reading', 'start', 'odometer start', 'start mileage'],
   end: ['end odometer', 'end reading', 'end', 'odometer end', 'end mileage'],
   vehicle: ['vehicle', 'car'],
-  rate: ['pence per mile', 'rate', 'custom rate'],
+  rate: ['pence per mile', 'cents per mile', 'rate', 'custom rate'],
   rateType: ['rate type'],
 };
 const norm = (h) => String(h).toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim();

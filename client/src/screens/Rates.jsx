@@ -3,7 +3,9 @@ import { store, useStore } from '../store.js';
 import { syncSoon } from '../sync.js';
 import { rateIssues } from '../calc.js';
 import { Empty, Field, Sheet, parseNum, useToast } from '../ui.jsx';
-import { addDays, fmtDate, fmtRate, today, uuid, plural } from '../util.js';
+import { addDays, fmtDate, fmtRate, getCurrency, today, uuid, plural } from '../util.js';
+
+const cap = (w) => w[0].toUpperCase() + w.slice(1);
 
 function RateForm({ rate, onDone }) {
   const { liveRates } = useStore();
@@ -24,7 +26,7 @@ function RateForm({ rate, onDone }) {
     e.preventDefault();
     const errs = {};
     const p = parseNum(pence);
-    if (p === null || Number.isNaN(p) || p < 0 || p > 1000) errs.pence = 'Enter pence per mile, e.g. 45 or 48.5';
+    if (p === null || Number.isNaN(p) || p < 0 || p > 1000) errs.pence = `Enter ${getCurrency().minorName} per mile, e.g. 45 or 48.5`;
     if (!start) errs.start = 'Choose when this rate starts';
     if (end && end < start) errs.end = 'The end date must be on or after the start date';
     setErrors(errs);
@@ -54,11 +56,11 @@ function RateForm({ rate, onDone }) {
       <Field label="Name" hint="Optional, e.g. Diesel after October price rise">
         {(id) => <input id={id} value={label} maxLength={100} onChange={(e) => setLabel(e.target.value)} />}
       </Field>
-      <Field label="Pence per mile" error={errors.pence}>
+      <Field label={`${cap(getCurrency().minorName)} per mile`} error={errors.pence}>
         {(id) => (
           <div className="input-affix">
             <input id={id} inputMode="decimal" value={pence} onChange={(e) => setPence(e.target.value)} placeholder="45" />
-            <span>p</span>
+            <span>{getCurrency().minor}</span>
           </div>
         )}
       </Field>

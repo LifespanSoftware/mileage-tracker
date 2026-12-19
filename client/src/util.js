@@ -33,10 +33,31 @@ export function fmtRange(from, to) {
 }
 
 export const fmtMiles = (n) => (Number(n) || 0).toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-export const fmtPounds = (pence) =>
-  '£' + ((Number(pence) || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Currencies on offer. Amounts are stored in the minor unit (pence, cents) whatever the currency. */
+export const CURRENCIES = {
+  GBP: { symbol: '£', minor: 'p', minorName: 'pence', name: 'Pound sterling (£)', locale: 'en-GB' },
+  EUR: { symbol: '€', minor: 'c', minorName: 'cents', name: 'Euro (€)', locale: 'en-IE' },
+  USD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'US dollar ($)', locale: 'en-US' },
+  CAD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'Canadian dollar ($)', locale: 'en-CA' },
+  AUD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'Australian dollar ($)', locale: 'en-AU' },
+  NZD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'New Zealand dollar ($)', locale: 'en-NZ' },
+};
+const CURRENCY_KEY = 'mt.currency';
+let currencyCode = 'GBP';
+try { const c = globalThis.localStorage?.getItem(CURRENCY_KEY); if (CURRENCIES[c]) currencyCode = c; } catch { /* no storage */ }
+export const getCurrency = () => ({ code: currencyCode, ...CURRENCIES[currencyCode] });
+/** Remembered on this device; screens read it when they draw, so reload after changing. */
+export function setCurrency(code) {
+  if (!CURRENCIES[code]) return;
+  currencyCode = code;
+  try { globalThis.localStorage?.setItem(CURRENCY_KEY, code); } catch { /* no storage */ }
+}
+
+/** £12.34 (the name is old; it formats the chosen currency) */
+export const fmtPounds = (minor) =>
+  getCurrency().symbol + ((Number(minor) || 0) / 100).toLocaleString(getCurrency().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** 45p, 48.5p */
-export const fmtRate = (pence) => `${Number(pence).toLocaleString('en-GB', { maximumFractionDigits: 2 })}p`;
+export const fmtRate = (minor) => `${Number(minor).toLocaleString(getCurrency().locale, { maximumFractionDigits: 2 })}${getCurrency().minor}`;
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();

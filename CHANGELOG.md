@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.11] - 2026-12-19
+
+### Added
+
+- Currency. Settings → Currency chooses pound, euro, US, Canadian,
+  Australian or New Zealand dollar. Amounts, rates (pence or cents per
+  mile), the fuel form, the claim PDF and the CSV exports follow it. It only
+  changes the symbol and wording: nothing already saved is converted. It is
+  remembered on the device, and pounds remain the default.
+
+### Try it
+
+- Settings → Currency: choose Euro. The app reloads; Report shows € amounts
+  and rates in c per mile. Choose pound sterling to go back.
+- With Euro chosen, download the claim PDF: amounts use €, and the rate
+  column reads "Cents per mile".
+
 ## [1.2.10] - 2026-12-18
 
 ### Added

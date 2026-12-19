@@ -1,6 +1,7 @@
 // Mileage claim PDF, built on the device with pdf-lib (works offline).
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import { fmtDate, fmtMiles, fmtPounds, fmtRate, today, parseISODate, plural } from './util.js';
+import { fmtDate, fmtMiles, fmtPounds, fmtRate, today, parseISODate, plural, rateUnit } from './util.js';
+import { currencySymbol, currencyInfo, currencyCode } from './currency.js';
 
 const A4 = [595.28, 841.89];
 const M = 42; // page margin
@@ -145,7 +146,7 @@ export async function buildClaimPdf({ report, rates, user, fuel = null, vehicles
     y -= 14;
     const sum = g.source === 'none'
       ? `${fmtMiles(g.miles)} miles with no rate, so nothing is claimed for them`
-      : `${fmtMiles(g.miles)} miles × ${fmtRate(g.pence)} per mile = ${fmtMiles(g.miles)} × £${(g.pence / 100).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} = ${fmtPounds(g.amountPence)}`;
+      : `${fmtMiles(g.miles)} miles × ${fmtRate(g.pence)} per mile = ${fmtMiles(g.miles)} × ${currencySymbol()}${(g.pence / 100).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} = ${fmtPounds(g.amountPence)}`;
     text(sum, M + 12, 9.5, reg, g.source === 'none' ? C.warn : C.ink);
     y -= 20;
   }
@@ -197,7 +198,7 @@ export async function buildClaimPdf({ report, rates, user, fuel = null, vehicles
       y -= 16;
     }
     if (fuel.avgPencePerLitre) {
-      text(`${fuel.litres.toLocaleString('en-GB', { maximumFractionDigits: 2 })} litres at an average of ${fuel.avgPencePerLitre.toFixed(1)}p per litre.`, M, 8.8, reg, C.muted);
+      text(`${fuel.litres.toLocaleString('en-GB', { maximumFractionDigits: 2 })} litres at an average of ${fuel.avgPencePerLitre.toFixed(1)}${currencyInfo().short} per litre.`, M, 8.8, reg, C.muted);
       y -= 14;
     }
     y -= 16;
@@ -215,7 +216,7 @@ export async function buildClaimPdf({ report, rates, user, fuel = null, vehicles
     y -= 15;
     const rx = [M, M + 200, M + 300, A4[0] - M];
     text('Rate', rx[0], 8.5, bold, C.muted); text('From', rx[1], 8.5, bold, C.muted); text('To', rx[2], 8.5, bold, C.muted);
-    right('Pence per mile', rx[3], 8.5, bold, C.muted);
+    right(rateUnit().replace(/^./, (c) => c.toUpperCase()), rx[3], 8.5, bold, C.muted);
     y -= 14;
     for (const r of used) {
       ensure(16);

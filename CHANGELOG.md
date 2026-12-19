@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.11] - 2026-12-19
+
+### Added
+
+- Currency. Settings → Site settings → Currency sets the currency for the whole
+  site: pound sterling (the default), euro, US, Canadian, Australian or New
+  Zealand dollar, or Swiss franc. Amounts, rates ("cents per mile" instead of
+  "pence per mile"), the fuel form, the PDF report and the CSV exports all
+  follow it. Existing amounts are not converted. Distances stay in miles, and
+  dates keep their British format.
+
+### Try it
+
+- Settings → Site settings → Currency: choose Euro and save. Rates, Fuel and
+  Report show € and "cents per mile".
+- Download a report PDF with Euro chosen: the amounts use € and the rates
+  column is headed "Cents per mile". Choose Pound sterling again to go back.
+
 ## [1.2.10] - 2026-12-18
 
 ### Added

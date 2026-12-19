@@ -10,11 +10,12 @@ import { Empty, Field, SearchBox, Sheet, parseNum, useToast } from '../ui.jsx';
 import { fuelText, searchList } from '../search.js';
 import { useFeature, useFeatureConfirmed } from '../features.js';
 import { fmtDate, fmtPounds, monthName, today, uuid, plural } from '../util.js';
+import { currencySymbol, currencyInfo } from '../currency.js';
 import { VehicleField } from '../VehicleField.jsx';
 import { defaultVehicleId, vehicleName } from '../vehicles.js';
 
 const fmtLitres = (l) => `${Number(l).toLocaleString('en-GB', { maximumFractionDigits: 2 })} L`;
-const fmtPpl = (p) => `${p.toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}p/L`;
+const fmtPpl = (p) => `${p.toLocaleString(currencyInfo().locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}${currencyInfo().short}/L`;
 
 /** One receipt thumbnail. Loads from the phone, or from the server if it was added on another device. */
 export function ReceiptThumb({ id, onOpen, onRemove }) {
@@ -236,7 +237,7 @@ export function FuelForm({ purchase, onDone }) {
         <Field label="Amount paid" error={errors.amount}>
           {(id) => (
             <div className="input-affix prefix">
-              <span>£</span>
+              <span>{currencySymbol()}</span>
               <input id={id} inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="e.g. 89.99" />
             </div>
           )}
@@ -286,7 +287,7 @@ export function FuelForm({ purchase, onDone }) {
         {scanResult && <>
           <p className="notice">Check these suggestions against your receipt. Blank fields will leave your existing input unchanged. Using suggestions replaces matching fields; nothing is saved until you press Save fuel.</p>
           {scanResult.notes?.length > 0 && <p className="muted small">Before reading it, the scanner {scanResult.notes.join(', ')}.</p>}
-          {['date', 'amount', 'litres', 'description'].map(key => <Field key={key} label={{date:'Purchase date',amount:'Amount paid (£)',litres:'Litres',description:'Retailer'}[key]} hint={scanResult.hints?.[key] || (scanResult.fields[key] ? '' : "Couldn't read this")}>
+          {['date', 'amount', 'litres', 'description'].map(key => <Field key={key} label={{date:'Purchase date',amount:`Amount paid (${currencySymbol()})`,litres:'Litres',description:'Retailer'}[key]} hint={scanResult.hints?.[key] || (scanResult.fields[key] ? '' : "Couldn't read this")}>
             {id => <input id={id} type={key === 'date' ? 'date' : 'text'} value={scanResult.fields[key]} onChange={e => { const value = e.target.value; setScanResult(cur => ({ ...cur, fields: { ...cur.fields, [key]: value } })); }} />}
           </Field>)}
           {aiReady && scanResult.receiptId && !scanResult.ai && (

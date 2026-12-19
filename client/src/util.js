@@ -1,3 +1,4 @@
+import { currencyCode, currencyInfo } from './currency.js';
 // Dates are always local calendar dates as 'YYYY-MM-DD' strings — never Date objects in storage.
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -33,10 +34,14 @@ export function fmtRange(from, to) {
 }
 
 export const fmtMiles = (n) => (Number(n) || 0).toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** An amount held in minor units (pence, cents) in the site's currency: £12.34, €12.34 */
 export const fmtPounds = (pence) =>
-  '£' + ((Number(pence) || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** 45p, 48.5p */
-export const fmtRate = (pence) => `${Number(pence).toLocaleString('en-GB', { maximumFractionDigits: 2 })}p`;
+  new Intl.NumberFormat(currencyInfo().locale, { style: 'currency', currency: currencyCode(), currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    .format((Number(pence) || 0) / 100);
+/** 45p, 48.5p (45c, 48.5c in other currencies) */
+export const fmtRate = (pence) => `${Number(pence).toLocaleString(currencyInfo().locale, { maximumFractionDigits: 2 })}${currencyInfo().short}`;
+/** "pence per mile", "cents per mile" */
+export const rateUnit = () => `${currencyInfo().minor} per mile`;
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();

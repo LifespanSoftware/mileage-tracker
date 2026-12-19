@@ -1,6 +1,9 @@
 // Spreadsheet exports of the journeys and fuel behind a claim report.
+import { currencyCode, currencyInfo } from './currency.js';
 import { pencePerLitre } from './calc.js';
 import { vehicleName } from './vehicles.js';
+
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function cell(v) {
   if (v === null || v === undefined) return '';
@@ -20,7 +23,7 @@ const RATE_TYPE = { period: 'Rate period', custom: 'Custom rate', none: 'No rate
 /** One row per journey in a report from buildReport(). */
 export function journeysCsv(report, vehicles = []) {
   return toCsv([
-    ['Date', 'Vehicle', 'Journey', 'Start odometer', 'End odometer', 'Miles', 'Pence per mile', 'Rate type', 'Amount (GBP)'],
+    ['Date', 'Vehicle', 'Journey', 'Start odometer', 'End odometer', 'Miles', `${cap(currencyInfo().minor)} per mile`, 'Rate type', `Amount (${currencyCode()})`],
     ...report.lines.map(({ trip: t, pence, source, amountPence }) => [
       t.tripDate, vehicleName(vehicles, t.vehicleId), t.description || '', num(t.startOdometer), num(t.endOdometer),
       Number(t.miles).toFixed(1), num(pence), RATE_TYPE[source], pounds(amountPence),
@@ -31,7 +34,7 @@ export function journeysCsv(report, vehicles = []) {
 /** One row per purchase in a summary from fuelSummary(). */
 export function fuelCsv(fuel, vehicles = []) {
   return toCsv([
-    ['Date', 'Vehicle', 'Where', 'Litres', 'Pence per litre', 'Odometer', 'Receipts', 'Amount paid (GBP)'],
+    ['Date', 'Vehicle', 'Where', 'Litres', `${cap(currencyInfo().minor)} per litre`, 'Odometer', 'Receipts', `Amount paid (${currencyCode()})`],
     ...fuel.lines.map((f) => [
       f.purchaseDate, vehicleName(vehicles, f.vehicleId), f.description || '', num(f.litres), num(pencePerLitre(f)),
       num(f.odometer), f.receiptIds?.length || 0, pounds(f.amountPence),

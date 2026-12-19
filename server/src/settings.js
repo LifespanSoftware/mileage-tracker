@@ -13,6 +13,10 @@ import { HttpError } from './http.js';
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const bool = (v) => (v === 'true' || v === 'false' ? null : 'must be true or false');
 
+/** Currencies with 100 minor units (rates are held in pence or cents per mile). */
+export const CURRENCY_CODES = ['GBP', 'EUR', 'USD', 'CAD', 'AUD', 'NZD', 'CHF'];
+export const currency = () => (CURRENCY_CODES.includes(setting('CURRENCY')) ? setting('CURRENCY') : 'GBP');
+
 /** Every setting the app page can change, with how to check it. */
 export const FIELDS = {
   APP_URL: { check: (v) => (/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v) ? null : 'must start with https:// (or http://)') },
@@ -37,6 +41,7 @@ export const FIELDS = {
   SMB_USER: { check: (v) => (/^[^\s"';]*$/.test(v) ? null : "can't contain spaces, quotes or ;") },
   SMB_PASSWORD: { secret: true, check: (v) => (/[\r\n]/.test(v) ? "can't contain line breaks" : null) },
   SMB_DOMAIN: { check: (v) => (/^[A-Za-z0-9.-]*$/.test(v) ? null : 'must be a domain or workgroup name') },
+  CURRENCY: { check: (v) => (CURRENCY_CODES.includes(v) ? null : `must be one of ${CURRENCY_CODES.join(', ')}`) },
   MAINTENANCE_MODE: { check: bool },
   MAINTENANCE_MESSAGE: {},
   UPDATE_MODE: { check: (v) => (['off', 'notify', 'auto'].includes(v) ? null : 'must be off, notify or auto') },

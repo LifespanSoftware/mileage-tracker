@@ -3,7 +3,7 @@ import { store, useStore } from '../store.js';
 import { sync, syncSoon, syncStatus, onSyncStatus } from '../sync.js';
 import { api, session, OfflineError } from '../api.js';
 import { Field, Sheet, useToast } from '../ui.jsx';
-import { uuid, CURRENCIES, getCurrency, setCurrency } from '../util.js';
+import { uuid } from '../util.js';
 import { TwoStepPanel } from '../TwoStep.jsx';
 import { DevicesPanel } from '../Devices.jsx';
 import { useFeature } from '../features.js';
@@ -63,28 +63,6 @@ function VehicleForm({ vehicle, onDone }) {
         <button type="submit" className="btn btn-primary">{vehicle ? 'Save changes' : 'Add vehicle'}</button>
       </div>
     </form>
-  );
-}
-
-function CurrencyPanel() {
-  const [code, setCode] = useState(getCurrency().code);
-  function change(e) {
-    setCurrency(e.target.value);
-    setCode(e.target.value);
-    window.location.reload();
-  }
-  return (
-    <section className="panel">
-      <h2 className="panel-title">Currency</h2>
-      <p className="muted small">How amounts and rates are shown and written on your claim PDF and CSV. It only changes the symbol: existing amounts and rates are not converted. Remembered on this device.</p>
-      <Field label="Currency">
-        {(id) => (
-          <select id={id} value={code} onChange={change}>
-            {Object.entries(CURRENCIES).map(([c, v]) => <option key={c} value={c}>{c} · {v.name}</option>)}
-          </select>
-        )}
-      </Field>
-    </section>
   );
 }
 
@@ -206,7 +184,6 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
         </form>
       </section>
 
-      <CurrencyPanel />
       <VehiclesPanel />
 
       <section className="panel">

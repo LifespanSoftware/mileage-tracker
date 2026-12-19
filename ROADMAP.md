@@ -27,6 +27,10 @@ Nothing outstanding: the last items (going back holds automatic updates until re
 
 ## Money & locale
 
+- **Per-user currency.** The currency is one site-wide setting (Site settings →
+  Currency) and only covers 100-minor-unit currencies; distances stay in
+  miles. A per-user currency, currencies without minor units (JPY) and
+  kilometres would need per-user storage and converting stored rates.
 - **Localization (i18n).** All UI strings and the generated PDF are English
   only; there's no translation layer.
 

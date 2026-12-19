@@ -8,7 +8,7 @@ import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js'
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
 import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from './webauthn.js';
 import { mailConfigured, appUrl, sendMail } from './mail.js';
-import { maintenanceOn, maintenanceMessage, feature, features } from './settings.js';
+import { maintenanceOn, maintenanceMessage, feature, features, currency } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
 import { readReceipt, receiptAiReady } from './ai.js';
@@ -219,7 +219,7 @@ api.post('/api/auth/reset', async ({ body, ip }) => {
   return { ok: true, invite, username: invite ? user.username : undefined };
 });
 
-api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)), features: { ...features(), receiptAi: await receiptAiReady({ wait: false }) } }));
+api.get('/api/auth/me', async (req) => ({ user: publicUser(await authenticate(req)), currency: currency(), features: { ...features(), receiptAi: await receiptAiReady({ wait: false }) } }));
 
 api.put('/api/auth/me', async (req) => {
   const me = await authenticate(req);

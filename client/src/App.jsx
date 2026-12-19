@@ -20,6 +20,7 @@ import { ChangelogScreen } from './screens/Changelog.jsx';
 import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
 import { AlertsScreen, FeaturesScreen } from './screens/Alerts.jsx';
 import { setFeatures, useFeature } from './features.js';
+import { setCurrency, onCurrencyChange } from './currency.js';
 import { BANNER_HIDDEN_KEY, updateBanner } from './update-banner.js';
 
 const TABS = [
@@ -58,6 +59,8 @@ function useRoute() {
 export function App() {
   const [user, setUser] = useState(session.token ? session.user : null);
   const [ready, setReady] = useState(false);
+  const [, setCurrencyTick] = useState(0);
+  useEffect(() => onCurrencyChange(() => setCurrencyTick((n) => n + 1)), []);
   const [expired, setExpired] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenInUrl);
   useEffect(() => {
@@ -76,7 +79,7 @@ export function App() {
       setReady(true);
       startAutoSync();
       // Refresh profile in the background; offline is fine.
-      api('GET', '/auth/me').then(({ user: u, features }) => { session.save(null, u); setUser(u); setFeatures(features); }).catch(() => {});
+      api('GET', '/auth/me').then(({ user: u, features, currency }) => { session.save(null, u); setUser(u); setFeatures(features); setCurrency(currency); }).catch(() => {});
     })();
     return () => { cancelled = true; stopAutoSync(); };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps

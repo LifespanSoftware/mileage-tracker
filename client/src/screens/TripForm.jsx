@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { store, useStore } from '../store.js';
 import { syncSoon } from '../sync.js';
 import { Field, Segmented, parseNum, useToast } from '../ui.jsx';
-import { today, uuid, roundTenth, fmtMiles, fmtRate, fmtPounds, getCurrency } from '../util.js';
+import { today, uuid, roundTenth, fmtMiles, fmtRate, fmtPounds, rateUnit } from '../util.js';
 import { rateForTrip } from '../calc.js';
 import { VehicleField } from '../VehicleField.jsx';
 import { defaultVehicleId } from '../vehicles.js';
@@ -87,7 +87,7 @@ export function TripForm({ trip, onDone, compact = false }) {
     let override = null;
     if (customRate) {
       override = parseNum(rate);
-      if (override === null || Number.isNaN(override) || override < 0) errs.rate = `Enter the rate in ${getCurrency().minorName} per mile, e.g. 45`;
+      if (override === null || Number.isNaN(override) || override < 0) errs.rate = `Enter the rate in ${rateUnit()}, e.g. 45`;
     }
     setErrors(errs);
     if (Object.keys(errs).length) return;
@@ -172,7 +172,7 @@ export function TripForm({ trip, onDone, compact = false }) {
         <span>Use a different rate for this journey</span>
       </label>
       {customRate && (
-        <Field label={`${getCurrency().minorName[0].toUpperCase()}${getCurrency().minorName.slice(1)} per mile`} error={errors.rate}>
+        <Field label={rateUnit().replace(/^./, (c) => c.toUpperCase())} error={errors.rate}>
           {(id) => <input id={id} inputMode="decimal" value={rate} onChange={(ev) => setRate(ev.target.value)} placeholder="e.g. 45" />}
         </Field>
       )}

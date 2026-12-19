@@ -1,3 +1,4 @@
+import { currencyCode, currencyInfo } from './currency.js';
 // Dates are always local calendar dates as 'YYYY-MM-DD' strings — never Date objects in storage.
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -33,31 +34,14 @@ export function fmtRange(from, to) {
 }
 
 export const fmtMiles = (n) => (Number(n) || 0).toLocaleString('en-GB', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-/** Currencies on offer. Amounts are stored in the minor unit (pence, cents) whatever the currency. */
-export const CURRENCIES = {
-  GBP: { symbol: '£', minor: 'p', minorName: 'pence', name: 'Pound sterling (£)', locale: 'en-GB' },
-  EUR: { symbol: '€', minor: 'c', minorName: 'cents', name: 'Euro (€)', locale: 'en-IE' },
-  USD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'US dollar ($)', locale: 'en-US' },
-  CAD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'Canadian dollar ($)', locale: 'en-CA' },
-  AUD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'Australian dollar ($)', locale: 'en-AU' },
-  NZD: { symbol: '$', minor: 'c', minorName: 'cents', name: 'New Zealand dollar ($)', locale: 'en-NZ' },
-};
-const CURRENCY_KEY = 'mt.currency';
-let currencyCode = 'GBP';
-try { const c = globalThis.localStorage?.getItem(CURRENCY_KEY); if (CURRENCIES[c]) currencyCode = c; } catch { /* no storage */ }
-export const getCurrency = () => ({ code: currencyCode, ...CURRENCIES[currencyCode] });
-/** Remembered on this device; screens read it when they draw, so reload after changing. */
-export function setCurrency(code) {
-  if (!CURRENCIES[code]) return;
-  currencyCode = code;
-  try { globalThis.localStorage?.setItem(CURRENCY_KEY, code); } catch { /* no storage */ }
-}
-
-/** £12.34 (the name is old; it formats the chosen currency) */
-export const fmtPounds = (minor) =>
-  getCurrency().symbol + ((Number(minor) || 0) / 100).toLocaleString(getCurrency().locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-/** 45p, 48.5p */
-export const fmtRate = (minor) => `${Number(minor).toLocaleString(getCurrency().locale, { maximumFractionDigits: 2 })}${getCurrency().minor}`;
+/** An amount held in minor units (pence, cents) in the site's currency: £12.34, €12.34 */
+export const fmtPounds = (pence) =>
+  new Intl.NumberFormat(currencyInfo().locale, { style: 'currency', currency: currencyCode(), currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    .format((Number(pence) || 0) / 100);
+/** 45p, 48.5p (45c, 48.5c in other currencies) */
+export const fmtRate = (pence) => `${Number(pence).toLocaleString(currencyInfo().locale, { maximumFractionDigits: 2 })}${currencyInfo().short}`;
+/** "pence per mile", "cents per mile" */
+export const rateUnit = () => `${currencyInfo().minor} per mile`;
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();

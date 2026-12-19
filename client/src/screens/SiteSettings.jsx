@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { Field, useToast } from '../ui.jsx';
 import { errText, useLoad } from './Admin.jsx';
+import { CURRENCIES, setCurrency } from '../currency.js';
 
 const FIELD = {
   APP_URL: { label: 'Site address', hint: 'The address people open, e.g. https://mileage.example.com. Used in emails and by the Claude connector.', type: 'url' },
@@ -14,6 +15,7 @@ const FIELD = {
   SMTP_USER: { label: 'User name' },
   SMTP_PASS: { label: 'Password' },
   SMTP_FROM: { label: 'From', hint: 'e.g. Mileage Tracker <mileage@example.com>' },
+  CURRENCY: { label: 'Currency', hint: 'Used for every amount, rate, report and export. Existing amounts are not converted: change it only to match the money already entered', choices: Object.entries(CURRENCIES).map(([c, i]) => [c, `${i.name} (${c})`]) },
   ALERT_EMAIL: { label: 'Send alerts to', hint: 'Email addresses for alerts (new errors, a failed or overdue backup, a full disk, updates), separated by commas. Leave empty for the bell only' },
   BACKUP_TARGET: {
     label: 'Back up to',
@@ -219,6 +221,7 @@ export function SiteSettingsScreen({ me, back }) {
       {data && (
         <div key={`${round}-${JSON.stringify(data.fields)}`}>
           <SettingsForm title="Site address" names={['APP_URL']} data={data} onSaved={saved} />
+          <SettingsForm title="Currency" names={['CURRENCY']} data={data} onSaved={(v) => { saved(v); api('GET', '/auth/me').then((m) => setCurrency(m.currency)).catch(() => {}); }} />
           <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'ALERT_EMAIL']} data={data} onSaved={saved}
             intro={`For "Forgot your password?" emails. ${data.email.passwordReset ? 'Working: the sign-in screen offers it.' : data.email.configured ? 'Set the site address too, so emails can link back.' : 'Off until a mail server is set.'}`}>
             <TestEmail me={me} configured={data.email.configured} />

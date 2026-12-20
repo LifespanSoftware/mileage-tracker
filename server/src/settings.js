@@ -57,6 +57,7 @@ export const FIELDS = {
   FLAG_RECEIPT_AI: { check: bool },
   KNOWLEDGE_BANK_URL: { check: (v) => (/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v) ? null : 'must start with https:// (or http://)') },
   KNOWLEDGE_BANK_KEY: { secret: true },
+  HUB_API_KEY: { secret: true },
 };
 
 // ── Feature flags: parts of the app an admin can switch off without a release. All on unless switched off. ──

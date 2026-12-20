@@ -13,6 +13,7 @@ import { authenticate } from './auth.js';
 import './admin.js';
 import { handleConnector } from './connector.js';
 import { logError } from './errors.js';
+import { handlePublic } from './support.js';
 
 const CLIENT_DIR = path.resolve(process.env.CLIENT_DIR || 'public');
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
@@ -28,7 +29,7 @@ function clientIp(req) {
 }
 
 // What still answers everyone in maintenance mode: signing in (which then lets only admins through) and its options.
-const MAINTENANCE_OPEN = new Set(['/api/auth/login', '/api/auth/options', '/api/auth/logout']);
+const MAINTENANCE_OPEN = new Set(['/api/auth/login', '/api/auth/options', '/api/auth/logout', '/api/public/status']);
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -64,6 +65,8 @@ async function handle(req, res) {
   }
 
   if (await handleConnector(req, res, url, clientIp(req))) return;
+
+  if (await handlePublic(req, res, pathname, clientIp(req))) return;
 
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
   if (pathname === '/robots.txt') return sendRobots(res, req.method);

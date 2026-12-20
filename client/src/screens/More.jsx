@@ -221,15 +221,23 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
         </section>
       )}
 
+      <section className="panel">
+        <h2 className="panel-title">Help and your data</h2>
+        <nav className="link-list">
+          <button type="button" onClick={() => go('support')}><span>Help, report a problem, suggest an idea</span><span className="muted">Contact us, download your data, delete your account</span></button>
+          <a href="https://tavvi.app/messages" target="_blank" rel="noopener"><span>Help &amp; messages</span><span className="muted">Every conversation and reply, on tavvi.app</span></a>
+        </nav>
+      </section>
+
       <button type="button" className="btn btn-danger-quiet btn-block" onClick={() => onSignOut(pending)}>Sign out</button>
 
       <p className="muted small about-version">
         <a href="#changelog">Mileage Tracker v{__APP_VERSION__}</a> · <a href="#changelog">What's new</a>
         <br />
-        © {new Date().getFullYear()} Christopher Dally /{' '}
+        © {new Date().getFullYear()}{' '}
         <a href="https://lifespansoftware.com/" target="_blank" rel="noopener">LifespanSoftware</a>
-        {' · '}
-        <a href="https://github.com/christopherdally/mileage-tracker" target="_blank" rel="noopener">GitHub</a>
+        <br />
+        <a href="/help" target="_blank" rel="noopener">Help</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/cookies" target="_blank" rel="noopener">Cookies</a> · <a href="/accessibility" target="_blank" rel="noopener">Accessibility</a> · <a href="/status" target="_blank" rel="noopener">Status</a>
       </p>
     </div>
   );

@@ -40,6 +40,7 @@ const SUITES = [
   { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: { ...admin, INSTALL_KIND: 'docker', UPDATE_CHECK_URL: 'http://127.0.0.1:3296/package.json' } },
   { file: 'knowledgebank.test.mjs', db: 'mileage_test_kb', port: 3188, env: { ...admin, KB_PORT: '3295', KNOWLEDGE_BANK_URL: 'http://127.0.0.1:3295/admin', KNOWLEDGE_BANK_KEY: 'kb_mileage_test' } },
   { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
+  { file: 'support.test.mjs', db: 'mileage_test_support', port: 3190, env: { ...admin, HUB_API_KEY: 'hubkey-test' } },
   { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,
@@ -49,6 +50,7 @@ const SUITES = [
 
 let failed = await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'totp.test.mjs')]);
+failed += await run(process.execPath, [path.join(here, 'pages.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'webauthn.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'updater.test.mjs')]);
 for (const suite of SUITES) {

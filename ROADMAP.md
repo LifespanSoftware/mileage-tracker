@@ -49,6 +49,19 @@ Still to do from the "Help, support and legal" table:
 
 ## Quality & operations
 
+- **Report problems visitors hit in their browser, including the robot check failing**
+  - **Why:** on 20 December 2026 MaindeePools' newsletter sign-up failed in visitors' browsers (the robot check couldn't load
+    or solve its puzzle) and no log caught it, because the server never heard from the form.
+  - **Robot check:** report when the check's script won't load, the puzzle can't be fetched, it errors or expires, or the
+    form is sent without an answer, with the form's name and which step failed. This app has no robot check yet: do this when it gets one.
+  - **The rest of the app:** also report pictures, scripts and styles that fail to load (including a page's code after an
+    update), requests to the app's own server that fail or answer 5xx, forms whose sending fails, and pages that crash.
+  - Reports go to the app's own error log, grouped like server errors and marked "browser", so Errors, Needs attention and
+    the connector's `recent_errors` show them. One report per kind per page view, a limit per visitor on the server, and
+    no form contents, email addresses or tokens. The report address needs no sign-in and no robot check.
+  - Network Manager (built in the Knowledge Bank): flag any app whose form gets refusals but no passes for a day.
+  - Test: block the check's script (or cdn.tavvi.app) in a browser test and confirm a "browser" error is logged.
+  - Today: `client/src/report-errors.js` reports uncaught errors and rejected promises; failed loads and failed requests go unreported.
 - **Linting.** No ESLint/Prettier configuration is present, so style and
   common bug patterns aren't checked automatically. It could run alongside
   the tests in `.github/workflows/ci.yml`.

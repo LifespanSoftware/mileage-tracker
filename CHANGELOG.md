@@ -7,6 +7,36 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.12] - 2026-12-20
+
+### Added
+
+- Help, support and legal for people using the app (the Admin standard's "Help, support and legal" table), first part:
+  - Public pages that need no sign-in: `/help` (guides and a contact form), `/privacy`, `/terms`, `/cookies`,
+    `/accessibility` (accessibility statement) and `/status` (whether signing in and saving work right now, any
+    announcement, and a link to tavvi.app/status). They are linked from the foot of Settings.
+  - Legal copy from the Network Manager: `PUT /api/hub/legal` (with the hub key, `HUB_API_KEY`) saves the published
+    privacy policy, terms and cookies copy. The pages show the newest copy whose date has come, with its version and
+    date, still show it when the bank is down, and an important change gives everyone a notice once. Until some is
+    published the pages show built-in text.
+  - Settings → Help and your data: contact us, Report a problem (sends the page, version and the id of any error you had
+    in the last 10 minutes), Suggest an idea (with "Me too" on ideas already sent), Download my data (a JSON file) and
+    Delete my account (password and typing DELETE; the only administrator can't). A link to tavvi.app → Messages.
+  - Admins: that screen also lists messages, problems and ideas (reply by email, close) and writes announcements, a
+    banner everyone sees until they dismiss it or it ends.
+
+### Changed
+
+- The foot of Settings no longer names a person or links to GitHub: it reads © LifespanSoftware.
+
+### Try it
+
+- Open /help without signing in, send a message with the form, then see it under Settings → Help and your data (as an admin).
+- Settings → Help and your data → Report a problem, then Suggest an idea; as another person, press Me too on the idea.
+- Add an announcement as an admin: the banner shows on every screen and on /status; × hides it.
+- Settings → Help and your data → Download my data saves a JSON file with your journeys and fuel.
+- Open /privacy, /terms, /cookies, /accessibility and /status while signed out; each shows with the links in its footer.
+
 ## [1.2.11] - 2026-12-19
 
 ### Added

@@ -23,7 +23,13 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-Nothing outstanding: the last items (going back holds automatic updates until resumed, refusing a version that can't read the database, and `request_rollback`) shipped in 1.2.7.
+Still to do from the "Help, support and legal" table:
+
+- **Sign in with Tavvi.app Account**: OpenID Connect with PKCE, linking by verified email, the Local / Both / Tavvi.app-only setting, back-channel logout. Not started.
+- **Report a problem**: the optional screenshot, and sending it through the hub outbox (`problem.reported`); today it is stored and emailed to the alert address.
+- **Contact form, Suggest an idea, Announcements**: `message.new`, `idea.suggested` events and a shared announcement from the Network Manager need the hub API and outbox, which this app doesn't have yet.
+- **Delete my account**: `access.removed` for a Tavvi.app account comes with the sign-in above.
+- **Status page**: shown on tavvi.app/status once the bank's 5-minute check can read `/api/public/status`; email isn't checked.
 
 ## Money & locale
 

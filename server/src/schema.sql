@@ -340,3 +340,48 @@ CREATE INDEX IF NOT EXISTS alerts_by_key ON alerts (key, id DESC);
 
 -- Optional email address for password reset, for accounts whose username isn't one.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+
+-- Help, support and legal for users (1.2.12).
+-- Contact messages, problem reports and ideas. An idea's me_too counts the people who agreed with it.
+CREATE TABLE IF NOT EXISTS support_messages (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind       TEXT NOT NULL CHECK (kind IN ('contact','problem','idea')),
+  user_id    UUID REFERENCES users(id) ON DELETE SET NULL,   -- kept (without the link) if the person deletes their account
+  name       TEXT NOT NULL DEFAULT '',
+  email      TEXT NOT NULL DEFAULT '',
+  text       TEXT NOT NULL,
+  page       TEXT NOT NULL DEFAULT '',
+  version    TEXT NOT NULL DEFAULT '',
+  error_id   BIGINT,
+  status     TEXT NOT NULL DEFAULT 'new',                    -- new | waiting | answered | closed
+  me_too     INTEGER NOT NULL DEFAULT 0,
+  reply      TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS support_messages_kind ON support_messages(kind, status, created_at);
+CREATE TABLE IF NOT EXISTS support_me_too (
+  message_id UUID NOT NULL REFERENCES support_messages(id) ON DELETE CASCADE,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (message_id, user_id)
+);
+
+-- A banner an admin writes (planned maintenance, a new feature), shown to everyone until it ends.
+CREATE TABLE IF NOT EXISTS announcements (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  text       TEXT NOT NULL,
+  level      TEXT NOT NULL DEFAULT 'info',                   -- info | warn
+  until_at   TIMESTAMPTZ,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The privacy policy, terms and cookies copy published in the Network Manager (PUT /api/hub/legal): the app keeps its own copy.
+CREATE TABLE IF NOT EXISTS legal_documents (
+  kind        TEXT NOT NULL CHECK (kind IN ('privacy','terms','cookies')),
+  version     TEXT NOT NULL,
+  effective   DATE NOT NULL,
+  important   BOOLEAN NOT NULL DEFAULT FALSE,
+  html        TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (kind, version)
+);

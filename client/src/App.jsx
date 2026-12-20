@@ -21,6 +21,7 @@ import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
 import { AlertsScreen, FeaturesScreen } from './screens/Alerts.jsx';
 import { setFeatures, useFeature } from './features.js';
 import { setCurrency, onCurrencyChange } from './currency.js';
+import { SupportScreen, Announcements } from './Support.jsx';
 import { BANNER_HIDDEN_KEY, updateBanner } from './update-banner.js';
 
 const TABS = [
@@ -37,7 +38,7 @@ const SUBPAGES = {
   alerts: 'more', features: 'more',
 };
 // Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
-const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog'];
+const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog', 'support'];
 // A password reset link from an email: #reset?token=…
 // …or an invite from an administrator: #invite?token=…
 const resetTokenInUrl = () => {
@@ -159,6 +160,7 @@ function Shell({ user, setUser, signOut }) {
       {maintenance && (
         <a className="syncbar syncbar-maintenance" href="#site-settings">Maintenance mode is on: only admins can use the server. Turn it off on Site settings.</a>
       )}
+      <Announcements />
       <SyncBar status={status} pending={pending} />
       {banner && <UpdateBar banner={banner} onHide={hideBanner} />}
       <main id="main">
@@ -182,6 +184,7 @@ function Shell({ user, setUser, signOut }) {
         {page === 'changelog' && <ChangelogScreen back={() => go('more')} />}
         {page === 'site-settings' && <SiteSettingsScreen me={user} back={() => go('more')} />}
         {page === 'alerts' && <AlertsScreen back={() => go('more')} />}
+        {page === 'support' && <SupportScreen user={user} back={() => go('more')} onDeleted={() => signOut(0)} />}
         {page === 'features' && <FeaturesScreen back={() => go('more')} />}
       </main>
       <nav className="tabbar" aria-label="Main">

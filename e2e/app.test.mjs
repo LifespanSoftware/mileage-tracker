@@ -401,7 +401,8 @@ try {
     const r = await fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
     return r.json();
   };
-  const redirectUri = `${BASE}/connected`;
+  // Any address works; a real file, since an address the app doesn't have is a 404 and the browser logs that as an error.
+  const redirectUri = `${BASE}/icon.svg`;
   const client = await post('/oauth/register', { client_name: 'Claude (browser test)', redirect_uris: [redirectUri] });
   const verifier = crypto.randomBytes(32).toString('base64url');
   const consent = await newDevice();

@@ -167,6 +167,7 @@ const second = /#invite\?token=([\w-]+)/.exec((await inviteMail).text)[1];
 ok((await call('POST', '/api/auth/reset', { token: inviteLink[1], newPassword: 'gina-pass-1', invite: true })).j.error?.includes('invite link has expired'), 'the first link stopped working');
 r = await call('POST', '/api/auth/reset', { token: second, newPassword: 'gina-pass-1', invite: true });
 ok(r.s === 200 && r.j.invite === true && r.j.username === 'gina@example.com', 'accepting sets the password');
+ok(/Welcome to Mileage Tracker/.test((await mail.next()).text), 'accepting an invite sends the welcome email');
 ok(!!(await login('gina@example.com', 'gina-pass-1')), 'and she can sign in');
 ok((await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'gina@example.com').invitePending === false, 'no longer waiting');
 ok((await call('POST', `/api/users/${gina.id}/invite`, null, admin)).s === 400, 'an accepted invite is not sent again');

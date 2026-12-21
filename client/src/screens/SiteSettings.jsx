@@ -15,6 +15,8 @@ const FIELD = {
   SMTP_USER: { label: 'User name' },
   SMTP_PASS: { label: 'Password' },
   SMTP_FROM: { label: 'From', hint: 'e.g. Mileage Tracker <mileage@example.com>' },
+  SIGNUP_MODE: { label: 'Who can sign up', hint: 'Closed: nobody new. Invite only: you add people (the default). Open with approval: anyone can ask, you approve them. Open: anyone who confirms their email address. Needs email set up', choices: [['', 'Invite only (default)'], ['closed', 'Closed'], ['invite', 'Invite only'], ['approval', 'Open with approval'], ['open', 'Open']] },
+  DKIM_SELECTOR: { label: 'DKIM selector', hint: "Only if your mail provider's DKIM selector isn't a common one like default, s1 or selector1" },
   CURRENCY: { label: 'Currency', hint: 'Used for every amount, rate, report and export. Existing amounts are not converted: change it only to match the money already entered', choices: Object.entries(CURRENCIES).map(([c, i]) => [c, `${i.name} (${c})`]) },
   ALERT_EMAIL: { label: 'Send alerts to', hint: 'Email addresses for alerts (new errors, a failed or overdue backup, a full disk, updates), separated by commas. Leave empty for the bell only' },
   BACKUP_TARGET: {
@@ -149,6 +151,28 @@ function TestEmail({ me, configured }) {
   );
 }
 
+/** Looks up SPF, DKIM and DMARC for the From address and says what is missing. They are DNS records, so they are published where the domain is managed. */
+function EmailAuth({ configured }) {
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  async function check() {
+    setBusy(true);
+    try { setRes(await api('GET', '/admin/email-auth')); } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={check}>{busy ? 'Checking…' : 'Check SPF, DKIM and DMARC'}</button>
+      {res?.note && <p className="small" role="status">{res.note}</p>}
+      {res && !res.note && (
+        <ul className="small" role="status">
+          {res.checks.map((c) => <li key={c.name}><strong>{c.ok ? '✓' : '✗'} {c.name}</strong>: {c.detail}</li>)}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function TestS3({ configured }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -222,10 +246,13 @@ export function SiteSettingsScreen({ me, back }) {
         <div key={`${round}-${JSON.stringify(data.fields)}`}>
           <SettingsForm title="Site address" names={['APP_URL']} data={data} onSaved={saved} />
           <SettingsForm title="Currency" names={['CURRENCY']} data={data} onSaved={(v) => { saved(v); api('GET', '/auth/me').then((m) => setCurrency(m.currency)).catch(() => {}); }} />
-          <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'ALERT_EMAIL']} data={data} onSaved={saved}
+          <SettingsForm title="Email" names={['SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS', 'SMTP_FROM', 'DKIM_SELECTOR', 'ALERT_EMAIL']} data={data} onSaved={saved}
             intro={`For "Forgot your password?" emails. ${data.email.passwordReset ? 'Working: the sign-in screen offers it.' : data.email.configured ? 'Set the site address too, so emails can link back.' : 'Off until a mail server is set.'}`}>
             <TestEmail me={me} configured={data.email.configured} />
+            <EmailAuth configured={data.email.configured} />
           </SettingsForm>
+          <SettingsForm title="Sign-up" names={['SIGNUP_MODE']} data={data} onSaved={saved}
+            intro="Public sign-up page at /signup, and the landing page at /welcome. New people confirm their email address first." />
           <SettingsForm title="Backups" names={['BACKUP_TARGET', 'BACKUP_TIME', 'S3_BUCKET', 'S3_REGION', 'S3_ENDPOINT', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE', 'S3_SSE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']}
             data={data} onSaved={saved}
             intro="Where backups go and when. The S3 settings are for any S3-compatible storage: Amazon S3, Backblaze B2, Cloudflare R2, MinIO and others. Save, then test.">

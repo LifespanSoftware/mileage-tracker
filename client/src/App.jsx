@@ -262,10 +262,11 @@ function Login({ onLogin, expiredFor }) {
   const [codeError, setCodeError] = useState(null);
   const [passkeyOptions, setPasskeyOptions] = useState(null);
   const [canReset, setCanReset] = useState(false);
+  const [canSignUp, setCanSignUp] = useState(false);
   const [maintenance, setMaintenance] = useState(null);
   const [forgot, setForgot] = useState(false);
   useEffect(() => {
-    api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setMaintenance(o?.maintenance || null); }, () => {});
+    api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setCanSignUp(!!o?.signup); setMaintenance(o?.maintenance || null); }, () => {});
   }, []);
 
   async function submit(e, passkey) {
@@ -339,6 +340,7 @@ function Login({ onLogin, expiredFor }) {
         </button>
       </form>
       {canReset && <p className="mt"><button type="button" className="link-btn" onClick={() => setForgot(true)}>Forgot your password?</button></p>}
+      <p className="mt small">{canSignUp && <><a href="/signup">Create an account</a> · </>}<a href="/welcome">What is Mileage Tracker?</a> · <a href="/help">Help</a> · <a href="/privacy">Privacy</a></p>
     </main>
   );
 }

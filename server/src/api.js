@@ -7,8 +7,8 @@ import { HttpError, createRouter, sendFile, sendBytes } from './http.js';
 import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js';
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
 import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from './webauthn.js';
-import { mailConfigured, appUrl, sendMail } from './mail.js';
-import { maintenanceOn, maintenanceMessage, feature, features, currency } from './settings.js';
+import { mailConfigured, appUrl, sendBranded } from './mail.js';
+import { maintenanceOn, maintenanceMessage, feature, features, currency, signupMode, selfSignupOpen } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
 import { readReceipt, receiptAiReady } from './ai.js';
@@ -135,6 +135,9 @@ export async function checkSignIn({ username: rawName, password: rawPassword, co
   const user = rows[0];
   const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
   if (!user || !ok || !user.is_active) return { error: 'Wrong username or password' };
+  // Someone who signed themselves up gets in only after confirming their email address (and, when an admin approves people, after that).
+  if (!user.email_confirmed) return { error: 'Confirm your email address first: use the link in the email we sent you.' };
+  if (user.pending_approval) return { error: 'An administrator has not approved your account yet. You will get an email when they do.' };
   if (user.totp_enabled) {
     if (passkey) {
       if (await checkPasskey(user, passkey, host)) return { user };
@@ -165,6 +168,7 @@ api.post('/api/auth/login', async (req) => {
 /** What the sign-in screen can offer on this server. */
 api.get('/api/auth/options', async () => ({
   passwordReset: mailConfigured() && feature('passwordReset'),
+  signup: selfSignupOpen() && mailConfigured(),
   maintenance: maintenanceOn() ? maintenanceMessage() : null,
 }));
 
@@ -175,7 +179,7 @@ api.post('/api/auth/forgot', async ({ body, ip }) => {
   if (!mailConfigured() || !feature('passwordReset')) throw new HttpError(404, "Password reset by email isn't set up on this server. Ask your administrator.");
   await limitAttempts(`forgot:${ip}`, RESET_IP_LIMIT);
   const username = str(body.username, 100).trim().toLowerCase();
-  const { rows } = await query('SELECT * FROM users WHERE username = $1 AND is_active', [username]);
+  const { rows } = await query('SELECT * FROM users WHERE username = $1 AND is_active AND email_confirmed AND NOT pending_approval', [username]);
   const user = rows[0];
   const to = user && resetAddress(user);
   if (to && (await hit(`forgot-user:${user.id}`, RESET_USER_LIMIT.windowMs)) <= RESET_USER_LIMIT.limit) {
@@ -184,12 +188,11 @@ api.post('/api/auth/forgot', async ({ body, ip }) => {
       [sha256(token), user.id, RESET_TTL_MINUTES]);
     await audit(null, 'auth.password_reset_request', { target: user.username, ip });
     // Not awaited, so a slow mail server doesn't give away that there was an account to email.
-    sendMail({
-      to,
-      subject: 'Reset your Mileage Tracker password',
-      text: `Someone asked to reset the password for ${user.username} on Mileage Tracker.\n\n`
-        + `Choose a new password here (the link works once, for ${RESET_TTL_MINUTES} minutes):\n${appUrl()}/#reset?token=${token}\n\n`
-        + "If that wasn't you, ignore this email and your password stays as it is.\n",
+    sendBranded({
+      to, subject: 'Reset your Mileage Tracker password', heading: 'Reset your password',
+      paragraphs: [`Someone asked to reset the password for ${user.username} on Mileage Tracker.`, `The link works once, for ${RESET_TTL_MINUTES} minutes.`, "If that wasn't you, ignore this email and your password stays as it is."],
+      button: { label: 'Choose a new password', url: `${appUrl()}/#reset?token=${token}` },
+      reason: 'You get it because a password reset was asked for on your account.',
     }).catch((e) => { console.error('Could not send the password reset email:', e.message); logError('job', e, { job: 'password reset email' }); });
   }
   return { ok: true };
@@ -215,6 +218,7 @@ api.post('/api/auth/reset', async ({ body, ip }) => {
     return rows[0];
   });
   const invite = user.purpose === 'invite';
+  if (invite) import('./signup.js').then((m) => m.sendWelcome(user)).catch(() => {});
   await audit(user, invite ? 'auth.invite_accepted' : 'auth.password_reset', { target: user.username, ip });
   return { ok: true, invite, username: invite ? user.username : undefined };
 });
@@ -464,12 +468,12 @@ async function sendInvite(user, admin) {
   await query("DELETE FROM password_resets WHERE user_id=$1 AND purpose='invite'", [user.id]);
   await query(`INSERT INTO password_resets (token_hash, user_id, expires_at, purpose) VALUES ($1,$2, now() + make_interval(days => $3), 'invite')`,
     [sha256(token), user.id, INVITE_DAYS]);
-  await sendMail({
-    to: user.username,
-    subject: 'You have been invited to Mileage Tracker',
-    text: `${admin.display_name || admin.username} has set up a Mileage Tracker account for you, to log business mileage and fuel and make claim PDFs.\n\n`
-      + `Choose your password here (the link works once, for ${INVITE_DAYS} days):\n${appUrl()}/#invite?token=${token}\n\n`
-      + `You then sign in as ${user.username}. On a phone, use Add to Home Screen to install the app.\n`,
+  await sendBranded({
+    to: user.username, subject: 'You have been invited to Mileage Tracker', heading: 'You have been invited',
+    paragraphs: [`${admin.display_name || admin.username} has set up a Mileage Tracker account for you, to log business mileage and fuel and make claim PDFs.`,
+      `Choose your password with the button (it works once, for ${INVITE_DAYS} days). You then sign in as ${user.username}. On a phone, use Add to Home Screen to install the app.`],
+    button: { label: 'Choose your password', url: `${appUrl()}/#invite?token=${token}` },
+    reason: `You get it because ${admin.display_name || admin.username} invited this address.`,
   });
 }
 const needInvites = () => {

@@ -1,5 +1,11 @@
 // The public pages: help, privacy, terms, cookies, accessibility and status. Plain HTML with no scripts (the
 // security policy allows none from outside), so they work for anyone without signing in. Pure functions: no database here.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { altchaWidget, hiddenFields } from './botcheck.js';
+
+const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export const NETWORK_STATUS_URL = 'https://tavvi.app/status';
@@ -11,22 +17,85 @@ main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem}
 h1{font-size:1.6rem;margin:.2rem 0 1rem}h2{font-size:1.15rem;margin:1.6rem 0 .4rem}
 a{color:#0b5cad}nav.top{margin-bottom:1rem}
 footer{border-top:1px solid #d5dae1;margin-top:2.5rem;padding-top:1rem;font-size:.9rem}
-footer a{margin-right:1rem}label{display:block;margin:.8rem 0 .2rem;font-weight:600}
+footer p{margin:.3rem 0}footer a{margin-right:1rem}img{max-width:100%;height:auto;border-radius:8px}.cta{display:inline-block;background:#0b5cad;color:#fff;padding:.6rem 1.2rem;border-radius:6px;text-decoration:none;margin-right:1rem}.lede{font-size:1.15rem}label{display:block;margin:.8rem 0 .2rem;font-weight:600}
 input,textarea{font:inherit;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #8a94a3;border-radius:6px}
 button{font:inherit;margin-top:1rem;padding:.55rem 1.1rem;border:0;border-radius:6px;background:#0b5cad;color:#fff;cursor:pointer}
 .ok{color:#116329;font-weight:600}.bad{color:#a40e26;font-weight:600}.note{background:#fff8e1;border:1px solid #e6c34d;padding:.6rem .8rem;border-radius:6px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem .5rem;border-bottom:1px solid #d5dae1}
 @media(prefers-color-scheme:dark){body{background:#12161c;color:#e6e9ee}a{color:#7db7f2}input,textarea{background:#1b2230;color:inherit}.ok{color:#5fd07e}.bad{color:#ff8a9b}footer,td,th{border-color:#334}}`;
 
-/** Every public page's frame: skip link, title, the app's links in the footer. */
-export function shell(title, body) {
+/** The foot of every public page (ADMIN_STANDARD.md, Site footer). */
+export const footer = (version = VERSION) => `<footer><p><strong>Lifespan Software</strong> · Mileage Tracker</p><p><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/cookies">Cookies</a><a href="/help#contact">Contact</a><a href="/help">Help</a><a href="/accessibility">Accessibility</a><a href="/status">Status</a><span>Version ${esc(version)}</span></p></footer>`;
+
+/** Every public page's frame: skip link, title, the foot. `index: true` lets search engines in (the landing page only). */
+export function shell(title, body, { index = false, back = true, description = '' } = {}) {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
+<meta name="robots" content="${index ? 'index, follow' : 'noindex, nofollow'}">${description ? `<meta name="description" content="${esc(description)}">` : ''}<link rel="icon" href="/icon.svg" type="image/svg+xml"><title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
 <body><a href="#main" style="position:absolute;left:-999px">Skip to the content</a><main id="main">
-<nav class="top"><a href="/">← Back to Mileage Tracker</a></nav>
+${back ? '<nav class="top"><a href="/">← Back to Mileage Tracker</a></nav>' : ''}
 <h1>${esc(title)}</h1>${body}
-<footer><a href="/help">Help</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/cookies">Cookies</a><a href="/accessibility">Accessibility</a><a href="/status">Status</a></footer>
+${footer()}
 </main></body></html>`;
+}
+
+/** Any address the app doesn't have: a friendly page, sent with status 404 so search engines don't keep it. */
+export function notFoundPage() {
+  return shell('Page not found', '<p>There is nothing at this address. It may have moved, or the link may be wrong.</p><p><a href="/">Go to Mileage Tracker</a> · <a href="/welcome">What is Mileage Tracker?</a> · <a href="/help">Help</a></p>');
+}
+
+/** The public home page: what the app does, how it works, questions, and the sign-up button. */
+export function landingPage({ signup }) {
+  const cta = `<a class="cta" href="/signup">${signup ? 'Create an account' : 'Sign up'}</a> <a href="/">Sign in</a>`;
+  const faq = [
+    ['Does it work without a signal?', 'Yes. Journeys and fuel are saved on your phone first and sync when you are online again.'],
+    ['What can I claim?', 'It works out your business miles at the pence (or cents) per mile you set for each period, and builds a monthly claim as a PDF or CSV.'],
+    ['Can I scan fuel receipts?', 'Yes. Photograph the receipt and the app reads the date, amount and litres for you to check.'],
+    ['Who can see my journeys?', 'You, and the administrator of the installation. You can download or delete everything from Settings.'],
+    ['Does it cost anything?', 'Nothing is sold here and there are no adverts.'],
+  ];
+  return shell('Mileage Tracker', `
+<p class="lede">Log business journeys and fuel on your phone, then make your mileage claim in a minute.</p>
+<p>${cta}</p>
+<h2>What it does</h2>
+<ul><li>Log a journey with the miles, or the start and end of the odometer.</li><li>Keep fuel purchases with a photo of the receipt.</li><li>Set your rate per mile for each period, for as many vehicles as you drive.</li><li>Make the month's claim as a PDF or CSV.</li></ul>
+<p><img src="/welcome-log.png" alt="The Log screen, where a journey is entered" width="320" loading="lazy"> <img src="/welcome-journeys.png" alt="The list of journeys" width="320" loading="lazy"> <img src="/welcome-report.png" alt="A monthly claim report" width="320" loading="lazy"></p>
+<h2>How it works</h2>
+<ol><li><strong>Sign up</strong> and confirm your email address.</li><li><strong>Log</strong> each journey as you go. It works offline.</li><li><strong>Claim</strong>: open Report, pick the month, and send the PDF.</li></ol>
+<h2>Questions and answers</h2>
+${faq.map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
+<p>${cta}</p>`, { index: true, back: false, description: 'Log business journeys and fuel on your phone and make your mileage claim in a minute. Works offline.' });
+}
+
+/** The sign-up form. `mode` is 'open' or 'approval'; `notice` is a message above the form. */
+export function signupPage({ mode, notice = '', values = {} }) {
+  if (mode === 'closed' || mode === 'invite') {
+    return shell('Create an account', `<p>${mode === 'closed' ? 'New accounts are not being made right now.' : 'Accounts here are made by invitation. Ask the administrator to invite you; you will get an email with a link.'}</p><p><a href="/">Sign in</a> · <a href="/help#contact">Contact us</a></p>`);
+  }
+  const v = (k) => esc(values[k] || '');
+  return shell('Create an account', `${notice ? `<p class="note" role="status">${notice}</p>` : ''}
+<p>${mode === 'approval' ? 'After you confirm your email address, an administrator approves new accounts before you can sign in.' : 'You will get an email with a link to confirm your address, then you can sign in.'}</p>
+<form method="post" action="/signup"><label for="n">Your name</label><input id="n" name="name" maxlength="100" autocomplete="name" value="${v('name')}">
+<label for="e">Email address</label><input id="e" name="email" type="email" required maxlength="200" autocomplete="email" value="${v('email')}">
+<label for="p">Password (at least 8 characters)</label><input id="p" name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password">
+<label class="check"><input type="checkbox" name="reminder" value="1" style="width:auto"> Email me a reminder at the start of each month to make my claim</label>
+${hiddenFields()}${altchaWidget()}
+<button type="submit">Create account</button></form>
+<p>Already have an account? <a href="/">Sign in</a>. By creating one you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.</p>`);
+}
+
+export const signupDonePage = () => shell('Check your email', '<p class="ok">If that address can be used, we have sent a link to confirm it. It works for 24 hours.</p><p>Nothing arrived? Look in your spam folder, or <a href="/help#contact">contact us</a>.</p>');
+
+/** Shown after following the link in the sign-up email. A button posts it, so a mail scanner opening the link doesn't use it up. */
+export function confirmPage({ token, state, message = '' }) {
+  if (state === 'form') return shell('Confirm your email address', `<form method="post" action="/confirm"><input type="hidden" name="token" value="${esc(token)}"><p>One more step.</p><button type="submit">Confirm my email address</button></form>`);
+  return shell(state === 'done' ? 'Email address confirmed' : 'Link not working', `<p class="${state === 'done' ? 'ok' : 'bad'}">${esc(message)}</p><p><a href="/">${state === 'done' ? 'Sign in' : 'Back to Mileage Tracker'}</a></p>`);
+}
+
+/** The page a "Stop these emails" link opens. `done` after the button (or a mail program's one click) was used. */
+export function unsubscribePage({ valid, done, label, query }) {
+  if (!valid) return shell('Link not working', '<p class="bad">That link is not valid. You can change your emails in Settings → Help and your data.</p>');
+  if (done) return shell('You are unsubscribed', `<p class="ok">We will not send "${esc(label)}" again. You can turn it back on in Settings → Help and your data.</p>`);
+  return shell('Stop these emails?', `<form method="post" action="/unsubscribe?${esc(query)}"><p>Stop: ${esc(label)}</p><button type="submit">Stop these emails</button></form>`);
 }
 
 export function helpPage({ version }) {
@@ -36,12 +105,12 @@ export function helpPage({ version }) {
 <h2>Rates and reports</h2><p>Rates holds your pence (or cents) per mile for each period. Report builds the claim for a month or claim period as a PDF or CSV.</p>
 <h2>Signing in</h2><p>Your administrator creates your account. If "Forgot your password?" is on, it emails you a link; otherwise ask your administrator to reset it. Two-step sign-in and passkeys are under Settings.</p>
 <h2>Your data</h2><p>Settings → Help and your data lets you download everything the app keeps about you, or delete your account, without asking anyone.</p>
-<h2>Get in touch</h2>
+<h2 id="contact">Get in touch</h2>
 <p>Signed in, use Settings → Help and your data for "Report a problem" and "Suggest an idea". Replies to messages sent through the app can also be read at <a href="${MESSAGES_URL}">tavvi.app → Messages</a>.</p>
 <form method="post" action="/contact"><label for="n">Your name</label><input id="n" name="name" maxlength="100" autocomplete="name">
 <label for="e">Your email address</label><input id="e" name="email" type="email" required maxlength="200" autocomplete="email">
 <label for="m">Your message</label><textarea id="m" name="message" rows="5" required maxlength="4000"></textarea>
-<button type="submit">Send message</button></form>
+${hiddenFields()}${altchaWidget()}<button type="submit">Send message</button></form>
 <p class="muted">Version ${esc(version)}. <a href="/status">Is it working right now?</a></p>`);
 }
 

@@ -478,3 +478,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 }
 @media (min-width: 640px) { .updatebar-news { display: inline; white-space: normal; } .updatebar-news::before { content: ' · '; } }
 .plain { list-style: none; padding: 0; margin: 0 0 8px; } .plain li { padding: 4px 0; }
+
+.steps { padding-left: 1.2rem; margin: 0 0 8px; }
+.steps li { margin: 6px 0; }
+.steps li.done { color: var(--muted); }

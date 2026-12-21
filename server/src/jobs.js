@@ -10,6 +10,8 @@ import { onSettingsChange, unreadableSecrets, keySource } from './settings.js';
 import { raiseAlert } from './alerts.js';
 import { updateStatus, checkForUpdate } from './updates.js';
 import { SESSION_DAYS } from './auth.js';
+import { smtpConfigured } from './mail.js';
+import { checkEmailAuth } from './emailauth.js';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -42,6 +44,14 @@ async function healthCheck() {
   if (unreadable.length) {
     found.push('unreadable keys');
     await raiseAlert({ key: 'unreadable-secrets', level: 'error', title: "Saved keys can't be read", detail: `${unreadable.join(', ')}: ${keySource()} has changed. Enter them again on Site settings.`, page: 'site-settings' });
+  }
+  if (smtpConfigured() && process.env.EMAIL_AUTH_CHECK !== 'off') {
+    const ea = await checkEmailAuth().catch(() => null);
+    const bad = ea?.checks?.filter((c) => !c.ok && c.name !== 'DMARC policy') || [];
+    if (bad.length) {
+      found.push(`email authentication: ${bad.map((c) => c.name).join(', ')} missing`);
+      await raiseAlert({ key: 'email-auth', level: 'warn', title: 'Email may land in spam', detail: `${bad.map((c) => `${c.name}: ${c.detail}`).join(' ')}`, page: 'site-settings' });
+    }
   }
   const u = await updateStatus();
   if (u.present && u.available) {
@@ -85,6 +95,20 @@ export const JOBS = [
     schedule: () => 'hourly',
     nextAfter: (now) => new Date(now.getTime() + HOUR),
     run: () => healthCheck(),
+  },
+  {
+    id: 'claim-reminder',
+    name: 'Monthly claim reminders',
+    describe: 'In the first days of each month, emails the people who switched on the reminder (and logged journeys last month) once. Also deletes sign-ups that never confirmed their email address after a week.',
+    schedule: () => 'daily',
+    nextAfter: (now) => new Date(now.getTime() + DAY),
+    async run() {
+      const { sendReminders, tidyUnconfirmed } = await import('./signup.js');
+      const now = new Date();
+      const reminded = now.getUTCDate() <= 3 ? await sendReminders(now) : 'Not the start of the month';
+      const gone = await tidyUnconfirmed();
+      return `${reminded}${gone ? `; ${plural(gone, 'unconfirmed sign-up')} deleted` : ''}`;
+    },
   },
   {
     id: 'receipt-tidy',

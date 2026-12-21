@@ -385,3 +385,11 @@ CREATE TABLE IF NOT EXISTS legal_documents (
   received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (kind, version)
 );
+
+-- Public sign-up (1.2.13). Accounts made by an admin or an invite are confirmed already (the default).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirmed BOOLEAN NOT NULL DEFAULT TRUE;   -- false until the link in the sign-up email is used
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_approval BOOLEAN NOT NULL DEFAULT FALSE; -- signed up in "open with approval" mode, not yet approved
+ALTER TABLE users ADD COLUMN IF NOT EXISTS self_signup BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS welcomed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_prefs JSONB NOT NULL DEFAULT '{}'::jsonb;   -- { reminder: true } for the monthly claim reminder
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reminded_month TEXT;                               -- 'YYYY-MM' of the last reminder sent

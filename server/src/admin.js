@@ -11,7 +11,8 @@ import { authenticate, authenticateAdmin } from './auth.js';
 import { api } from './api.js';
 import { audit } from './audit.js';
 import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3, smbConfigured, testSmb } from './backup.js';
-import { mailConfigured, smtpConfigured, sendMail, appUrl } from './mail.js';
+import { checkEmailAuth } from './emailauth.js';
+import { mailConfigured, smtpConfigured, sendBranded, appUrl } from './mail.js';
 import {
   FEATURES, feature, FIELDS, describeSettings, setting, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
 } from './settings.js';
@@ -186,15 +187,22 @@ api.put('/api/admin/settings', async (req) => {
   return { changed, fields: describeSettings() };
 });
 
+/** Look up SPF, DKIM and DMARC for the address mail is sent from. */
+api.get('/api/admin/email-auth', async (req) => {
+  await authenticateAdmin(req);
+  return checkEmailAuth();
+});
+
 api.post('/api/admin/settings/test-email', async (req) => {
   const me = await authenticateAdmin(req);
   const to = String(req.body?.to ?? '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'Enter the email address to send the test to');
   if (!smtpConfigured()) throw new HttpError(400, 'Set the mail server first');
   try {
-    await sendMail({
-      to, subject: 'Mileage Tracker test email',
-      text: `This is a test from Mileage Tracker${appUrl() ? ` at ${appUrl()}` : ''}, sent by ${me.username}. Email works.`,
+    await sendBranded({
+      to, subject: 'Mileage Tracker test email', heading: 'Email works',
+      paragraphs: [`This is a test from Mileage Tracker${appUrl() ? ` at ${appUrl()}` : ''}, sent by ${me.username}.`],
+      reason: 'You get it because an administrator sent a test to this address.',
     });
   } catch (e) {
     await audit(me, 'settings.test_email', { target: to, detail: { ok: false }, ip: req.ip });

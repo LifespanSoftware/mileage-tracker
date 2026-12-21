@@ -19,7 +19,8 @@ const robotsMeta = (html) => {
 const noindex = (v) => /\bnoindex\b/.test(v || '') && /\bnofollow\b/.test(v || '');
 
 // The app's pages (the sign-in screen and everything behind it are the one index.html) and the connector's sign-in page.
-const PAGES = ['/', '/index.html', '/journeys', '/settings', '/reset', '/oauth/authorize'];
+// (The app keeps its place in the #fragment, so the other addresses are real 404 pages, which also stay out.)
+const PAGES = ['/', '/index.html', '/journeys', '/settings', '/reset', '/oauth/authorize', '/signup', '/help'];
 for (const path of PAGES) {
   const r = await get(path);
   ok(/text\/html/.test(r.headers.get('content-type') || ''), `${path}: answers with HTML (${r.status})`);
@@ -34,12 +35,17 @@ for (const path of ['/manifest.webmanifest', '/api/health', '/api/auth/me', '/ap
   ok(noindex(r.headers.get('x-robots-tag')), `${path}: X-Robots-Tag: noindex, nofollow (${r.status})`);
 }
 
-// robots.txt: no public pages, so nothing at all may be crawled.
+// The landing page is the one page meant to be found.
+const welcome = await get('/welcome');
+ok(welcome.status === 200 && !welcome.headers.get('x-robots-tag') && robotsMeta(welcome.text).join() === 'index, follow', '/welcome: open to search engines, with no JavaScript needed');
+ok((await get('/nothing-here')).status === 404, 'an unknown address is a real 404');
+
+// robots.txt: only the landing page may be crawled.
 const robots = await get('/robots.txt');
 ok(robots.status === 200 && /^text\/plain/.test(robots.headers.get('content-type') || ''), 'robots.txt answers as plain text');
 const lines = robots.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 ok(lines[0] === 'User-agent: *' && lines.includes('Disallow: /'), `robots.txt says "User-agent: *" and "Disallow: /" (got ${JSON.stringify(lines)})`);
-ok(!lines.some((l) => /^allow:/i.test(l)), 'robots.txt allows nothing back in');
+ok(lines.filter((l) => /^allow:/i.test(l)).join() === 'Allow: /welcome', 'robots.txt allows only the landing page');
 const head = await fetch(B + '/robots.txt', { method: 'HEAD' });
 ok(head.status === 200 && (await head.text()) === '', 'robots.txt answers HEAD without a body');
 

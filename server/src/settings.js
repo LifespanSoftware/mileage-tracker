@@ -15,6 +15,10 @@ const bool = (v) => (v === 'true' || v === 'false' ? null : 'must be true or fal
 
 /** Currencies with 100 minor units (rates are held in pence or cents per mile). */
 export const CURRENCY_CODES = ['GBP', 'EUR', 'USD', 'CAD', 'AUD', 'NZD', 'CHF'];
+/** Who can sign themselves up: closed (nobody), invite (an admin adds people; the default), approval (anyone, an admin approves) or open. */
+export const SIGNUP_MODES = ['closed', 'invite', 'approval', 'open'];
+export const signupMode = () => (SIGNUP_MODES.includes(setting('SIGNUP_MODE')) ? setting('SIGNUP_MODE') : 'invite');
+export const selfSignupOpen = () => ['approval', 'open'].includes(signupMode());
 export const currency = () => (CURRENCY_CODES.includes(setting('CURRENCY')) ? setting('CURRENCY') : 'GBP');
 
 /** Every setting the app page can change, with how to check it. */
@@ -26,6 +30,7 @@ export const FIELDS = {
   SMTP_USER: {},
   SMTP_PASS: { secret: true },
   SMTP_FROM: {},
+  DKIM_SELECTOR: { check: (v) => (/^[A-Za-z0-9._-]+$/.test(v) ? null : 'must be a DKIM selector name') },
   BACKUP_TARGET: { check: (v) => (v === 'both' || v.split(',').every((t) => ['local', 's3', 'smb'].includes(t.trim())) ? null : 'must be local, s3, smb or several of them separated by commas') },
   BACKUP_TIME: { check: (v) => (v === 'off' || TIME_RE.test(v) ? null : 'must be a time like 02:00, or off') },
   S3_BUCKET: { check: (v) => (/^[a-z0-9.-]{3,63}$/.test(v) ? null : 'must be a bucket name (3 to 63 lower-case letters, numbers, dots or dashes)') },
@@ -41,6 +46,7 @@ export const FIELDS = {
   SMB_USER: { check: (v) => (/^[^\s"';]*$/.test(v) ? null : "can't contain spaces, quotes or ;") },
   SMB_PASSWORD: { secret: true, check: (v) => (/[\r\n]/.test(v) ? "can't contain line breaks" : null) },
   SMB_DOMAIN: { check: (v) => (/^[A-Za-z0-9.-]*$/.test(v) ? null : 'must be a domain or workgroup name') },
+  SIGNUP_MODE: { check: (v) => (['closed', 'invite', 'approval', 'open'].includes(v) ? null : 'must be closed, invite, approval or open') },
   CURRENCY: { check: (v) => (CURRENCY_CODES.includes(v) ? null : `must be one of ${CURRENCY_CODES.join(', ')}`) },
   MAINTENANCE_MODE: { check: bool },
   MAINTENANCE_MESSAGE: {},

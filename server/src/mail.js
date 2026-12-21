@@ -24,7 +24,14 @@ async function getTransport() {
   return transport;
 }
 
-export async function sendMail({ to, subject, text }) {
+/** `html` and `headers` (like List-Unsubscribe) are optional; renderEmail (emails.js) makes the text and html together. */
+export async function sendMail({ to, subject, text, html, headers }) {
   const t = await getTransport();
-  await t.sendMail({ from: setting('SMTP_FROM') || setting('SMTP_USER') || 'mileage@localhost', to, subject, text });
+  await t.sendMail({ from: setting('SMTP_FROM') || setting('SMTP_USER') || 'mileage@localhost', to, subject, text, ...(html ? { html } : {}), ...(headers ? { headers } : {}) });
+}
+
+import { renderEmail } from './emails.js';
+/** Send a branded email (emails.js): `content` is renderEmail's input. */
+export function sendBranded({ to, subject, headers, ...content }) {
+  return sendMail({ to, subject, headers, ...renderEmail({ ...content, appUrl: appUrl() }) });
 }

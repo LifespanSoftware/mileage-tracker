@@ -31,6 +31,13 @@ Still to do from the "Help, support and legal" table:
 - **Delete my account**: `access.removed` for a Tavvi.app account comes with the sign-in above.
 - **Status page**: shown on tavvi.app/status once the bank's 5-minute check can read `/api/public/status`; email isn't checked.
 
+Still to do from the "Public sign-up and the public site" table (1.2.13 built each item; these are the parts that still stand between it and Y):
+
+- **Sign-up modes**: people joining through tavvi.app (comes with Sign in with Tavvi.app Account, above).
+- **Bot protection**: ALTCHA is on the sign-up and contact forms; "Forgot your password?" in the app doesn't have the widget yet. Needs trying live with the bank's hub key set.
+- **Email authentication**: publish SPF, DKIM and DMARC (`p=none`, then `p=quarantine`) for the sending domain; the app only checks them and alerts.
+- **Email preferences**: only one optional email exists (the monthly reminder); add its kind to `EMAIL_KINDS` in `server/src/emails.js` when another is added.
+
 ## Money & locale
 
 - **Per-user currency.** The currency is one site-wide setting (Site settings →
@@ -53,7 +60,7 @@ Still to do from the "Help, support and legal" table:
   - **Why:** on 20 December 2026 MaindeePools' newsletter sign-up failed in visitors' browsers (the robot check couldn't load
     or solve its puzzle) and no log caught it, because the server never heard from the form.
   - **Robot check:** report when the check's script won't load, the puzzle can't be fetched, it errors or expires, or the
-    form is sent without an answer, with the form's name and which step failed. This app has no robot check yet: do this when it gets one.
+    form is sent without an answer, with the form's name and which step failed. The sign-up and contact forms have one now (1.2.13): report their failures too.
   - **The rest of the app:** also report pictures, scripts and styles that fail to load (including a page's code after an
     update), requests to the app's own server that fail or answer 5xx, forms whose sending fails, and pages that crash.
   - Reports go to the app's own error log, grouped like server errors and marked "browser", so Errors, Needs attention and

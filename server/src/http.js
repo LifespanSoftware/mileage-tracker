@@ -14,26 +14,31 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Opener-Policy': 'same-origin',
+  // Always https in use (Cloudflare or the proxy), so browsers are told to insist on it for a year.
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
   // Nothing here is public: every page is the app or a sign-in, so search engines are told to leave it all out.
   'X-Robots-Tag': 'noindex, nofollow',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
-    "worker-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; " +
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.tavvi.app; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+    "worker-src 'self' blob:; connect-src 'self' https://api.tavvi.app; manifest-src 'self'; frame-ancestors 'none'; " +
     "base-uri 'self'; form-action 'self'",
 };
 
 /** A server-rendered page. `formAction` adds origins a form on it may end up at (an OAuth redirect). */
-export function sendHtml(res, status, html, { formAction = '' } = {}) {
+export function sendHtml(res, status, html, { formAction = '', index = false } = {}) {
   const csp = SECURITY_HEADERS['Content-Security-Policy'].replace("form-action 'self'", `form-action 'self' ${formAction}`.trim());
+  const headers = { ...SECURITY_HEADERS };
+  if (index) delete headers['X-Robots-Tag'];   // the landing page is the one page meant to be found
   res.writeHead(status, {
-    ...SECURITY_HEADERS, 'Content-Security-Policy': csp,
+    ...headers, 'Content-Security-Policy': csp,
     'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store',
   });
   res.end(html);
 }
 
-// No public pages, so no crawler is invited in (ADMIN_STANDARD.md, Search engines: kept out of search).
-const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n';
+// Only the landing page is for search engines; the app and everything behind a sign-in stay out (ADMIN_STANDARD.md, Search engines: kept out of search).
+const ROBOTS_TXT = 'User-agent: *\nAllow: /welcome\nDisallow: /\n';
 
 export function sendRobots(res, method) {
   res.writeHead(200, {
@@ -135,9 +140,13 @@ const MIME = {
 export function serveStatic(root, req, res, pathname) {
   let rel = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
   let file = path.join(root, rel);
-  if (!file.startsWith(root + path.sep) && file !== root) file = path.join(root, 'index.html');
+  // The app is one page (it keeps its place in the #fragment), so only the front door is index.html. Any other
+  // address that isn't a file is a real 404, not a 200 with the app in it.
+  const front = pathname === '/' || pathname === '/index.html';
+  if (!file.startsWith(root + path.sep) && file !== root) return false;
   let stat = fs.existsSync(file) ? fs.statSync(file) : null;
   if (!stat || stat.isDirectory()) {
+    if (!front) return false;
     file = path.join(root, 'index.html');
     stat = fs.existsSync(file) ? fs.statSync(file) : null;
     if (!stat) return false;

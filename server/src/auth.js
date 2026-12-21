@@ -118,6 +118,8 @@ export function publicUser(u) {
     mustChangePassword: !!u.must_change_password,
     twoFactor: !!u.totp_enabled,
     invitePending: !!u.invited_at,
+    pendingApproval: !!u.pending_approval,
+    emailConfirmed: u.email_confirmed !== false,
     createdAt: u.created_at,
   };
 }

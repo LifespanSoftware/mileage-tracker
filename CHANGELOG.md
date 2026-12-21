@@ -7,6 +7,52 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.13] - 2026-12-21
+
+### Added
+
+- Public sign-up and the public site (the Admin standard's "Public sign-up and the public site" table):
+  - **Sign-up modes.** Site settings → Sign-up: closed, invite only (the default, as before), open with approval, or
+    open. When people can sign up, `/signup` has the form and the sign-in screen links to it. Admins approve or reject
+    people waiting under Settings → Users.
+  - **Bot protection.** The sign-up and contact forms use the bank's ALTCHA (the widget from cdn.tavvi.app, the answer
+    checked with the bank's `/v1/altcha/verify` and the hub key; used once Knowledge Bank is set up), plus a hidden
+    field, a signed minimum fill time of 3 seconds and a limit per address. A refused form gets the same page as a good
+    one, and nothing is kept.
+  - **Email confirmation.** A new account can't sign in, or get a password reset email, until the link in the email is
+    used (the link opens a button, so a mail scanner can't use it up). Unconfirmed sign-ups are deleted after a week.
+  - **Welcome and onboarding.** A welcome email (also when an invite is accepted), and a "Getting started" guide on Log
+    until the first journey is logged.
+  - **Email preferences.** Settings → Help and your data → Emails. A monthly claim reminder (off unless chosen) with
+    one-click unsubscribe (`/unsubscribe`, `List-Unsubscribe` and `List-Unsubscribe-Post`).
+  - **Branded emails.** One template (`server/src/emails.js`) for every email: logo and colours, a plain-text part and a
+    footer saying who sent it, why, and how to stop it.
+  - **Email authentication.** Site settings → Email → "Check SPF, DKIM and DMARC" reads the records for the From
+    address and says what is missing, with the DMARC record to start from. The hourly health check raises an alert when
+    SPF, DKIM or DMARC is missing. The records themselves are published in DNS, not by the app.
+  - **Security headers.** Added `Strict-Transport-Security` (a year) and `Permissions-Policy`; the security policy lets
+    the bank's ALTCHA widget load.
+  - **Real 404s.** An address the app doesn't have (other than `/`) shows a friendly page with status 404, not the app
+    with status 200.
+  - **Site footer.** Every public page ends with Lifespan Software, privacy, terms, cookies, contact, help, accessibility,
+    status and the version.
+  - **Landing page.** `/welcome`: what the app does, screenshots, how it works, questions and answers and a sign-up
+    button. It is the one page open to search engines (`robots.txt` allows only `/welcome`).
+
+### Changed
+
+- Emails (password reset, invitation, replies, alerts, the test email) all use the new branded template and carry an html part as well as text.
+- `robots.txt` now allows `/welcome`; the app's other addresses answer 404 instead of 200.
+
+### Try it
+
+- Site settings → Sign-up: choose Open, then open /signup in a private window and create an account; the confirmation email arrives and the account can't sign in until its button is used.
+- With Open with approval, a confirmed sign-up shows under Settings → Users as "Waiting for approval"; Approve sends them a welcome email.
+- Open /welcome while signed out: screenshots, steps, questions and a sign-up button; /no-such-page shows a friendly "Page not found".
+- Settings → Help and your data → Emails: switch the monthly reminder on and off.
+- Site settings → Email → Check SPF, DKIM and DMARC lists which records are missing for the From address.
+- On a new account, the Log tab shows "Getting started" until the first journey is saved.
+
 ## [1.2.12] - 2026-12-20
 
 ### Added

@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.12-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.13-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -187,6 +187,12 @@ The app can join the owner's Knowledge Bank, the shared memory and AI hub used b
 
 Nothing is sent if the address and key aren't set. If the bank stops answering, Needs attention says so and everything else carries on.
 
+## Public sign-up
+
+By default accounts are made by an admin or an invite. Site settings → Sign-up (`SIGNUP_MODE`) can open it: **closed**, **invite** (default), **approval** (anyone can ask; an admin approves under Settings → Users) or **open**. Sign-up needs email set up, because new people confirm their email address with a link before they can sign in (`/signup`, `/confirm`). Public pages with no sign-in: `/welcome` (the landing page, the only page open to search engines), `/signup`, `/help`, `/privacy`, `/terms`, `/cookies`, `/accessibility`, `/status`, each with the same footer. Any other unknown address answers 404.
+
+The sign-up and contact forms are protected by the Knowledge Bank's ALTCHA once the bank is set up (the answer is checked with its hub key), plus a hidden field, a minimum fill time and a limit per address. Every email uses one branded template with a plain-text part. Optional emails (the monthly claim reminder) can be switched off under Settings → Help and your data, or with the one-click link in the email. Site settings → Email → "Check SPF, DKIM and DMARC" shows which DNS records are missing for the From address.
+
 ## Admin tasks
 
 Settings → Administration has, besides Users, Backups, the Activity log and the Claude connector:
@@ -298,6 +304,10 @@ HANDOVER.md        Where the project stands, for whoever (or whichever AI sessio
 | POST | `/api/auth/login` | anyone (rate limited) |
 | GET | `/api/auth/options` | anyone |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | anyone (rate limited; needs SMTP) |
+| GET, POST | `/welcome`, `/signup`, `/confirm`, `/unsubscribe` | anyone (pages and forms; sign-up needs SMTP) |
+| POST | `/api/users/:id/approve`, `/api/users/:id/reject` | admin |
+| GET, PUT | `/api/me/email-prefs` | signed in |
+| GET | `/api/admin/email-auth` | admin |
 | POST | `/api/auth/2fa/setup`, `/enable`, `/disable` | signed in |
 | GET / PUT | `/api/auth/me` | signed in |
 | POST | `/api/auth/password` | signed in |
@@ -320,7 +330,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.12","database":1}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.13","database":1}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

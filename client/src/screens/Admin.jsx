@@ -151,6 +151,11 @@ export function UsersScreen({ me, back }) {
   const [adding, setAdding] = useState(false);
   const [inviting, setInviting] = useState(false);
   const invitesOn = useFeature('invites');
+  const toast = useToast();
+  async function decide(u, what) {
+    if (what === 'reject' && !window.confirm(`Reject ${u.username}? Their sign-up is deleted.`)) return;
+    try { await api('POST', `/users/${u.id}/${what}`); toast(what === 'approve' ? 'Approved. They have been emailed.' : 'Rejected'); reload(); } catch (e) { toast(errText(e), 'error'); }
+  }
   const done = (changed) => { setEditing(null); setAdding(false); setInviting(false); if (changed) reload(); };
 
   return (
@@ -163,7 +168,7 @@ export function UsersScreen({ me, back }) {
           <button type="button" className="btn btn-primary btn-small" onClick={() => setAdding(true)}>Add user</button>
         </span>
       </header>
-      <p className="lede">There's no public sign-up. Invite someone by email, or create an account here and give them their username and password.</p>
+      <p className="lede">Invite someone by email, or create an account here and give them their username and password. Whether people can also sign themselves up is under Site settings → Sign-up.</p>
       {error && <p className="notice notice-warn">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && (
@@ -178,10 +183,18 @@ export function UsersScreen({ me, back }) {
                     {u.twoFactor && <em className="tag">Two-step</em>}
                     {!u.isActive && <em className="tag tag-off">Can't sign in</em>}
                     {u.invitePending && <em className="tag">Invited</em>}
+                    {u.pendingApproval && <em className="tag">Waiting for approval{u.emailConfirmed ? '' : ' (email not confirmed)'}</em>}
+                    {!u.emailConfirmed && !u.pendingApproval && <em className="tag tag-off">Email not confirmed</em>}
                   </span>
                   <span className="muted">{u.username}, {plural(u.tripCount, 'journey')}{u.lastTrip ? `, last ${fmtDate(u.lastTrip)}` : ''}</span>
                 </span>
               </button>
+              {u.pendingApproval && (
+                <span className="btn-row">
+                  <button type="button" className="btn btn-primary btn-small" onClick={() => decide(u, 'approve')}>Approve</button>
+                  <button type="button" className="btn btn-quiet btn-small" onClick={() => decide(u, 'reject')}>Reject</button>
+                </span>
+              )}
             </li>
           ))}
         </ul>

@@ -1,5 +1,7 @@
 // Help, support and legal for users, against a running server (fresh database, ADMIN_PASSWORD=adminpass123, HUB_API_KEY=hubkey-test):
 //   BASE=http://localhost:3000 node server/test/support.test.mjs
+process.env.JWT_SECRET = 'test-secret-test-secret-test-secret-test';
+const { formStamp } = await import('../src/botcheck.js');
 const B = process.env.BASE || 'http://localhost:3000';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -25,10 +27,14 @@ ok((await text('/status')).t.includes('tavvi.app/status'), 'status links to the 
 ok((await text('/privacy')).t.includes('Version 1'), 'privacy shows the built-in copy before any is published');
 
 // Contact form (public).
-let r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=Zed&email=zed%40example.com&message=Hello+there' });
+let r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=Zed&email=zed%40example.com&message=Hello+there&t=' + encodeURIComponent(formStamp(Date.now() - 10000)) });
 ok(r.s === 200 && r.t.includes('Thank you'), 'the contact form on /help sends a message');
-r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=bad&message=x' });
+r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'email=bad&message=x&t=' + encodeURIComponent(formStamp(Date.now() - 10000)) });
 ok(r.s === 400, 'a bad email address is refused');
+r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=Bot&email=bot%40example.com&message=Buy+now' });
+ok(r.s === 200 && r.t.includes('Thank you'), 'a form with no time stamp (a bot) gets the same thanks');
+r = await call('GET', '/api/admin/messages', null, admin);
+ok(r.j.messages.every((m) => m.email !== 'bot@example.com'), 'and nothing is kept');
 r = await call('GET', '/api/admin/messages', null, admin);
 ok(r.j.messages.length === 1 && r.j.messages[0].kind === 'contact' && r.j.messages[0].email === 'zed@example.com', 'the admin sees the contact message');
 const msgId = r.j.messages[0].id;

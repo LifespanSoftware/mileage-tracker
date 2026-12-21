@@ -39,6 +39,18 @@ export function LogScreen({ claimStartDay }) {
         )}
       </section>
 
+      {liveTrips.length === 0 && (
+        <section className="panel" aria-labelledby="first-run">
+          <h2 className="panel-title" id="first-run">Getting started</h2>
+          <ol className="steps">
+            <li className={liveRates.length ? 'done' : ''}><strong>Add your rate per mile</strong> on the Rates tab{liveRates.length ? ' (done)' : ''}.</li>
+            <li><strong>Log your first journey</strong> below: the miles, or the odometer at the start and end.</li>
+            <li><strong>At the end of the month</strong>, open the Report tab and make your claim as a PDF or CSV.</li>
+          </ol>
+          <p className="muted small">It works without a signal: journeys sync when you are online again.</p>
+        </section>
+      )}
+
       <section className="panel">
         <div className="panel-switch">
           <h2 className="visually-hidden">Add an entry</h2>

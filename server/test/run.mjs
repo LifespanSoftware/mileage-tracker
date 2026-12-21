@@ -41,6 +41,10 @@ const SUITES = [
   { file: 'knowledgebank.test.mjs', db: 'mileage_test_kb', port: 3188, env: { ...admin, KB_PORT: '3295', KNOWLEDGE_BANK_URL: 'http://127.0.0.1:3295/admin', KNOWLEDGE_BANK_KEY: 'kb_mileage_test' } },
   { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
   { file: 'support.test.mjs', db: 'mileage_test_support', port: 3190, env: { ...admin, HUB_API_KEY: 'hubkey-test' } },
+  {
+    file: 'signup.test.mjs', db: 'mileage_test_signup', port: 3191,
+    env: { ...admin, TRUST_PROXY: 'true', APP_URL: 'http://127.0.0.1:3191', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3198', SMTP_FROM: 'Mileage <mileage@example.com>' }, clientDir: clientDir(),
+  },
   { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,
@@ -48,12 +52,13 @@ const SUITES = [
   },
 ];
 
-let failed = await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
+let failed = process.env.ONLY ? 0 : await run(process.execPath, [path.join(here, 'report-upload.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'totp.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'pages.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'webauthn.test.mjs')]);
+failed += await run(process.execPath, [path.join(here, 'emails.test.mjs')]);
 failed += await run(process.execPath, [path.join(here, 'updater.test.mjs')]);
-for (const suite of SUITES) {
+for (const suite of SUITES.filter((x) => !process.env.ONLY || process.env.ONLY.split(',').includes(x.file))) {
   console.log(`\n── ${suite.file} ──`);
   try {
     // The suite's own database, for tests that look at what is stored.

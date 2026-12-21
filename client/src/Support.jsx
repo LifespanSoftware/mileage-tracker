@@ -101,6 +101,26 @@ function Contact({ user }) {
   );
 }
 
+/** Which optional emails to get. Each one has a one-click unsubscribe link too. */
+function EmailPrefs() {
+  const toast = useToast();
+  const [kinds, setKinds] = useState(null);
+  useEffect(() => { api('GET', '/me/email-prefs').then((r) => setKinds(r.kinds), () => {}); }, []);
+  async function flip(kind, on) {
+    try { setKinds((await api('PUT', '/me/email-prefs', { [kind]: on })).kinds); } catch (err) { toast(err instanceof OfflineError ? 'Connect to the internet to change this' : err.message, 'error'); }
+  }
+  if (!kinds) return null;
+  return (
+    <section className="panel">
+      <h2 className="panel-title">Emails</h2>
+      <p className="muted small">Emails about signing in and your account (a reset link, a reply to you) are always sent. These are optional.</p>
+      {kinds.map((k) => (
+        <label key={k.kind} className="check"><input type="checkbox" checked={k.on} onChange={(e) => flip(k.kind, e.target.checked)} /><span>{k.label}</span></label>
+      ))}
+    </section>
+  );
+}
+
 function YourData({ onDeleted }) {
   const toast = useToast();
   const [password, setPassword] = useState('');
@@ -188,6 +208,7 @@ export function SupportScreen({ user, back, onDeleted }) {
       <Contact user={user} />
       <Message kind="problem" />
       <Message kind="idea" />
+      <EmailPrefs />
       <YourData onDeleted={onDeleted} />
       {user.isAdmin && <AdminInbox />}
     </div>

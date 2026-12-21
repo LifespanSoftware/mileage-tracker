@@ -12,10 +12,11 @@ import { authenticate, authenticateAdmin, verifyPassword } from './auth.js';
 import { limitAttempts } from './ratelimit.js';
 import { audit } from './audit.js';
 import { maintenanceOn, maintenanceMessage, setting } from './settings.js';
-import { sendMail, smtpConfigured } from './mail.js';
+import { sendBranded, smtpConfigured } from './mail.js';
 import { logError } from './errors.js';
 import { deleteReportObject } from './backup.js';
 import * as pages from './pages.js';
+import { checkForm, noteRefusal } from './botcheck.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,10 +30,10 @@ export const STATUSES = ['new', 'waiting', 'answered', 'closed'];
 const optionalUser = (req) => authenticate(req).catch(() => null);
 
 /** Tell the admin a message arrived, by email if email is set up. Never throws. */
-function notifyAdmin(subject, text) {
+export function notifyAdmin(subject, text) {
   const to = (setting('ALERT_EMAIL') || '').trim();
   if (!to || !smtpConfigured()) return;
-  sendMail({ to, subject, text }).catch((e) => logError('job', e, { job: 'support message email' }));
+  sendBranded({ to, subject, heading: subject, paragraphs: text.split('\n\n'), reason: 'You get it because your address is under "Send alerts to" on Site settings.' }).catch((e) => logError('job', e, { job: 'support message email' }));
 }
 
 async function saveMessage({ kind, user, name, email, text, page = '', version = '', errorId = null }) {
@@ -143,7 +144,10 @@ api.post('/api/admin/messages/:id/reply', async (req) => {
   if (!m) throw new HttpError(404, 'Not found');
   if (!m.email) throw new HttpError(409, 'This message has no email address to reply to');
   if (!smtpConfigured()) throw new HttpError(409, 'Email is not set up on this server (Settings, Site settings)');
-  await sendMail({ to: m.email, subject: 'Re: your message to Mileage Tracker', text: `${text}\n\n— Mileage Tracker\n\nYour message:\n> ${m.text.split('\n').join('\n> ')}\n` });
+  await sendBranded({
+    to: m.email, subject: 'Re: your message to Mileage Tracker', heading: 'A reply to your message',
+    paragraphs: [text, `Your message: ${m.text}`], reason: 'You get it because you wrote to us through Mileage Tracker.',
+  });
   await query(`UPDATE support_messages SET reply=$2, status='answered' WHERE id=$1`, [m.id, text]);
   await audit(admin, 'support.reply', { target: m.id, ip: req.ip });
   return { ok: true };
@@ -304,7 +308,10 @@ export async function handlePublic(req, res, pathname, ip) {
     const raw = await readRaw(req, 20 * 1024);
     const form = new URLSearchParams(raw.toString('utf8'));
     try {
-      await sendContact({ user: null, name: form.get('name'), email: form.get('email'), message: form.get('message'), ip });
+      const check = await checkForm({ fields: Object.fromEntries(form.entries()), ip, form: 'contact' });
+      // A refused form (a bot, or too quick) gets the same thanks, and nothing is kept.
+      if (!check.ok) noteRefusal('contact', check.reason, ip);
+      else await sendContact({ user: null, name: form.get('name'), email: form.get('email'), message: form.get('message'), ip });
       sendHtml(res, 200, pages.thanksPage(true, 'Thank you. We have your message and will reply by email.'));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;

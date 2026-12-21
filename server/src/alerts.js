@@ -3,7 +3,7 @@
 // a nearly full disk, an overdue backup, unreadable saved keys (the hourly check in jobs.js) and updates.
 import { query } from './db.js';
 import { setting } from './settings.js';
-import { appUrl, sendMail, smtpConfigured } from './mail.js';
+import { appUrl, sendBranded, smtpConfigured } from './mail.js';
 
 const KEEP = 200;
 
@@ -32,11 +32,10 @@ async function emailAlert(alert) {
   const to = (setting('ALERT_EMAIL') || '').trim();
   if (!to || !smtpConfigured()) return;
   try {
-    await sendMail({
-      to,
-      subject: `Mileage Tracker: ${alert.title}`,
-      text: `${alert.title}\n\n${alert.detail ? `${alert.detail}\n\n` : ''}${appUrl() ? `See ${appUrl()}/#${alert.page}\n\n` : ''}`
-        + 'You get this because your address is under "Send alerts to" on Site settings.\n',
+    await sendBranded({
+      to, subject: `Mileage Tracker: ${alert.title}`, heading: alert.title,
+      paragraphs: [...(alert.detail ? [alert.detail] : []), ...(appUrl() ? [`See ${appUrl()}/#${alert.page}`] : [])],
+      reason: 'You get it because your address is under "Send alerts to" on Site settings.',
     });
     await query('UPDATE alerts SET emailed_at=now() WHERE id=$1', [alert.id]);
   } catch (e) {

@@ -49,6 +49,13 @@ try {
   await page.getByText(`${BASE}/auth/tavvi/callback`).waitFor();
   step('Site settings: Test Tavvi.app says what is on and which addresses to enter');
 
+  await page.getByRole('heading', { name: 'Network database' }).waitFor();
+  await page.getByText('Mileage Tracker runs on its own database').waitFor();
+  await page.getByText('Network database is off for this app').waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Use the network database' }).isDisabled(), "it can't be used until the Network Manager has made one");
+  await checkAxe(page, 'site settings');
+  step('Site settings: the network database says what is in use and what is missing');
+
   // ── An existing account signs in with Tavvi.app: the password here once, then never again ──
   bank.person = { sub: 'admin-1', email: 'admin@example.com', name: 'Ada', amr: ['pwd', 'otp'], role: 'admin' };
   const phone = await device();

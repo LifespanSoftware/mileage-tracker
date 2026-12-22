@@ -18,6 +18,7 @@ import { handleSignup } from './signup.js';
 import { notFoundPage } from './pages.js';
 import { handleHub } from './hub.js';
 import { handleTavvi } from './tavvi.js';
+import { chooseDatabase, netdb } from './networkdb.js';
 import { captureConsole } from './serverlog.js';
 
 captureConsole();
@@ -117,7 +118,7 @@ async function bootstrapAdmin() {
 
 async function main() {
   for (let i = 0; ; i++) {
-    try { await migrate(); break; } catch (e) {
+    try { await chooseDatabase(); await migrate(); break; } catch (e) {
       if (i >= 30) throw e;
       console.log('Waiting for the database…');
       await new Promise((r) => setTimeout(r, 2000));
@@ -130,6 +131,8 @@ async function main() {
   await startJobs();
   // Whether it's a safe moment for the updater to install a new version by itself.
   startReady();
+  // Fetches the network database's settings every hour, and at once when its password changes.
+  netdb.watch();
   const port = Number(process.env.PORT || 3000);
   server.listen(port, () => console.log(`Mileage Tracker v${APP_VERSION} listening on port ${port}`));
 }

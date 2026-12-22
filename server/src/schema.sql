@@ -460,3 +460,6 @@ CREATE TABLE IF NOT EXISTS tavvi_handoffs (
   purpose    TEXT NOT NULL,        -- app | connector
   expires_at TIMESTAMPTZ NOT NULL
 );
+
+-- Replaced by the Tavvi.app app key (1.2.14).
+DELETE FROM site_settings WHERE key IN ('KNOWLEDGE_BANK_URL', 'KNOWLEDGE_BANK_KEY', 'HUB_API_KEY');

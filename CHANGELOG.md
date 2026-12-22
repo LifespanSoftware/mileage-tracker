@@ -21,6 +21,9 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - **Network Manager.** With the app key set, the Network Manager reads and answers this app's messages, problem reports,
   ideas, errors, activity, approvals, jobs, backups, updates, users, switches, checklist and legal pages through
   `/api/hub`, and gets events within a minute (kept and sent again if it can't be reached).
+- **Network database.** Site settings → Network database can copy the data to the app's own database on the network's server,
+  move the app onto it and, for 30 days, back again, with nothing lost either way. While it runs there the Network Manager
+  backs it up, before updates too. Nothing changes until an administrator presses the button.
 - **Report a problem** can carry a screenshot, which admins download from Messages from people.
 - **Pictures** on `/welcome` come from cdn.tavvi.app once Pictures is switched on for the app, and the page has a
   canonical link, a sharing card and structured data.
@@ -35,7 +38,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - "Forgot your password?" has the same check that you are a person as the sign-up form, once the network is set up.
 - The status page also says whether email is being sent.
 - Deleting an account that has no password here needs a sign-in within the last 10 minutes instead.
-- The one Tavvi.app key replaces the Knowledge Bank address and hub key; those still work until it is set.
+- The one Tavvi.app key replaces the Knowledge Bank address and hub key, and the separate key for legal pages. The old
+  settings are gone, and any saved values are deleted.
 
 ### Fixed
 
@@ -51,6 +55,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Open /status while signed out: it lists signing in, saving and sending email.
 - Settings → Help and your data: Download my data saves a file with your journeys.
 - In the Network Manager → Announcements, post an Important one to Mileage Tracker: it shows at the top of the app. Dismiss it, then change its words there: it comes back once. End it now: it is gone after a reload.
+- Site settings no longer has a Knowledge Bank section; with the Tavvi.app key saved, "Read it with AI" is still offered on a receipt.
+- Network Manager → Apps → Mileage Tracker: switch on Network database. Site settings → Network database then says it answers; press Copy the data and see the rows counted.
+- Press Use the network database: the app restarts in about a minute, you are still signed in and your journeys are there. Backups says the Network Manager makes them now.
+- Backups → Back up now, with the app on the network database: the new backup shows in Network Manager → Database → Backups.
 
 ## [1.2.13] - 2026-12-21
 

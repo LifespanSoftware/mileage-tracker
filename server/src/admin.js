@@ -10,7 +10,7 @@ import { HttpError } from './http.js';
 import { authenticate, authenticateAdmin } from './auth.js';
 import { api } from './api.js';
 import { audit } from './audit.js';
-import { BACKUP_DIR, backupSchedule, defaultTargets, getKeep, s3Configured, testS3, smbConfigured, testSmb } from './backup.js';
+import { BACKUP_DIR, exclusive, backupSchedule, defaultTargets, getKeep, s3Configured, testS3, smbConfigured, testSmb } from './backup.js';
 import { checkEmailAuth } from './emailauth.js';
 import { mailConfigured, smtpConfigured, sendBranded, appUrl } from './mail.js';
 import {
@@ -20,6 +20,7 @@ import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
 import { alertOut, unreadAlerts } from './alerts.js';
 import { updateStatus, requestUpdate } from './updates.js';
+import { netdb } from './networkdb.js';
 import { queueEvent, outboxState } from './outbox.js';
 import { appKey } from './tavviapi.js';
 import { test as kbTest, configured as kbConfigured, lastTest as kbLast } from './knowledgebank.js';
@@ -81,7 +82,7 @@ export async function needsAttention() {
   if (b.last_failed && (!b.last_ok || new Date(b.last_failed.created_at) > b.last_ok)) {
     add('error', 'The last backup failed', `${b.last_failed.target}: ${b.last_failed.error}`, 'backups');
   }
-  if (backupSchedule() !== 'off') {
+  if (backupSchedule() !== 'off' && !netdb.onNetwork()) {
     if (!b.last_ok) add('warn', 'No backup has been made yet', 'Run one now from Backups.', 'backups');
     else if (Date.now() - new Date(b.last_ok) > 36 * HOUR) add('warn', 'No backup for over a day', `The last good one was ${new Date(b.last_ok).toISOString().slice(0, 16).replace('T', ' ')} UTC.`, 'backups');
   }
@@ -119,7 +120,7 @@ export async function needsAttention() {
   else if (u.available) add('info', `Version ${u.latest.version} is available`, u.howTo, 'status');
 
   const kb = kbLast();
-  if (kb && !kb.ok) add('warn', "The Knowledge Bank isn't answering", `${kb.error}. Check the address and hub key on Site settings, then Test.`, 'site-settings');
+  if (kb && !kb.ok) add('warn', "The Knowledge Bank isn't answering", `${kb.error}. Check the Tavvi.app app key on Site settings, then Test.`, 'site-settings');
 
   if (appKey()) {
     const o = await outboxState();
@@ -142,7 +143,7 @@ export async function statusReport() {
     knowledgeBank: { configured: kbConfigured(), last: kbLast() },
     version: VERSION, startedAt: STARTED_AT, uptimeSeconds: Math.round(process.uptime()),
     server: { node: process.version, platform: `${os.type()} ${os.release()}`, memoryBytes: process.memoryUsage().rss, timeZone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone },
-    database: { version: db.version, sizeBytes: Number(db.size) },
+    database: { version: db.version, sizeBytes: Number(db.size), inUse: netdb.inUse() },
     disk,
     counts: { users: db.users, canSignIn: db.active_users, journeys: db.journeys, fuelPurchases: db.fuel, receiptPhotos: db.receipts },
     backups: { schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep() },
@@ -192,6 +193,30 @@ api.put('/api/admin/settings', async (req) => {
     }
   }
   return { changed, fields: describeSettings() };
+});
+
+// The network database (networkdb.js): whether it answers, its settings again, a copy, and moving onto it or back.
+api.get('/api/admin/network-database', async (req) => {
+  await authenticateAdmin(req);
+  return netdb.status();
+});
+api.post('/api/admin/network-database', async (req) => {
+  const me = await authenticateAdmin(req);
+  const action = req.body?.action;
+  if (action === 'refresh') {
+    try { await netdb.fetchSettings(); } catch (e) { throw new HttpError(502, e.message); }
+    await audit(me, 'netdb.refreshed', { ip: req.ip });
+    return netdb.status();
+  }
+  const run = { copy: netdb.copy, 'use-network': netdb.useNetwork, 'use-own': netdb.useOwn }[action];
+  if (!run) throw new HttpError(400, 'action is refresh, copy, use-network or use-own');
+  return exclusive(async () => {
+    let r;
+    try { r = await run(me.username); } catch (e) { throw new HttpError(409, e.message); }
+    if (!r.ok) throw new HttpError(502, r.error);
+    // Nothing more is written here after a move: the database it left is closed to changes and the app is restarting.
+    return r;
+  });
 });
 
 /** Look up SPF, DKIM and DMARC for the address mail is sent from. */

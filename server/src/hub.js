@@ -7,20 +7,21 @@ import { HttpError, readRaw, sendJson } from './http.js';
 import { appKey, clientId } from './tavviapi.js';
 import { changesSince, outboxState, queueEvent } from './outbox.js';
 import { audit } from './audit.js';
+import { netdb } from './networkdb.js';
 import { statsFor } from './usage.js';
 import { VERSION, statusReport, checklist, markLine, featureList, setFeature } from './admin.js';
 import { listJobs, findJob, runJob } from './jobs.js';
 import { decideChange, changeOut } from './changes.js';
 import { updateStatus, requestUpdate } from './updates.js';
-import { getKeep, backupSchedule, runBackup, exclusive } from './backup.js';
+import { getKeep, backupSchedule, runBackup, exclusive, NETWORK_RESTORE } from './backup.js';
 import { maintenanceOn, maintenanceMessage, saveSettings } from './settings.js';
 import {
-  STATUSES, activeAnnouncements, addAnnouncement, hubMessage, oldHubKeyOk, removeAnnouncement, replyToMessage, saveLegal, setMessageStatus,
+  STATUSES, activeAnnouncements, addAnnouncement, hubMessage, removeAnnouncement, replyToMessage, saveLegal, setMessageStatus,
 } from './support.js';
 import { TODO_STATUSES, PRIORITIES, addTodo, changeTodo, listTodo } from './ideas.js';
 import { approveUser, rejectUser, waitingUser } from './signup.js';
 
-export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches'];
+export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'data'];
 export const ROLES = ['admin', 'user'];
 const HUB_VERSION = '1';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -47,7 +48,7 @@ async function status() {
   const r = await statusReport();
   return {
     app: clientId(), version: r.version, needs_attention: r.needsAttention.map(({ level, title, detail }) => ({ level, title, detail })),
-    uptime_seconds: r.uptimeSeconds, database: { ok: true, bytes: r.database.sizeBytes },
+    uptime_seconds: r.uptimeSeconds, database: { ok: true, bytes: r.database.sizeBytes, on: r.database.inUse.use },
     disk: r.disk && { free_bytes: r.disk.freeBytes, total_bytes: r.disk.totalBytes },
     counts: { users: r.counts.users, journeys: r.counts.journeys, fuel_purchases: r.counts.fuelPurchases }, outbox: await outboxState(),
   };
@@ -157,8 +158,16 @@ async function backups() {
   const items = rows.map((r) => ({ file: r.filename, ok: r.ok, at: r.at, finished_at: r.at, bytes: r.bytes === null ? null : Number(r.bytes), size: r.bytes === null ? null : Number(r.bytes), message: r.places }));
   return {
     schedule: backupSchedule(), keep: await getKeep(), last: items[0] || null, items, next: null,
-    restore: "A restore is done on the app's own Settings, Backups, behind its confirmation.",
+    restore: netdb.onNetwork() ? NETWORK_RESTORE : "A restore is done on the app's own Settings, Backups, behind its confirmation.",
   };
+}
+/** Copy the data to the network database. The app stays on its own. */
+async function copyData({ actor }) {
+  const r = await exclusive(async () => {
+    try { return await netdb.copy(actor.username); } catch (e) { throw new HttpError(409, e.message); }
+  });
+  if (!r.ok) throw new HttpError(502, r.error);
+  return r;
 }
 async function backupNow({ actor, ip }) {
   return exclusive(async () => {
@@ -243,6 +252,7 @@ const READS = {
   'GET stats': stats,
   'GET maintenance': maintenance,
   'GET flags': async () => ({ items: featureList().map(flagOut), next: null }),
+  'GET data': () => netdb.status(),
   'GET announcements': async () => ({ items: await activeAnnouncements(), next: null }),
 };
 const ACTIONS = {
@@ -276,6 +286,7 @@ const ACTIONS = {
     return { ok: run.status === 'ok', result: { at: run.finishedAt, ok: run.status === 'ok', message: run.result } };
   },
   'POST backups/run': backupNow,
+  'POST data/copy': copyData,
   'POST updates/check': (c) => updateAction(c, 'check'),
   'POST updates/install': (c) => updateAction(c, 'install'),
   'POST updates/go-back': (c) => updateAction(c, 'goback'),
@@ -310,18 +321,15 @@ export async function handleHub(req, res, url, ip) {
   const reply = (status, body) => sendJson(res, status, body, { 'X-Hub-Version': HUB_VERSION });
   const raw = ['GET', 'HEAD'].includes(req.method) ? '' : (await readRaw(req, 5 * 1024 * 1024)).toString('utf8');
   const path = url.pathname.replace(/^\/api\/hub\/?/, '');
-  const old = req.method === 'PUT' && path === 'legal' && oldHubKeyOk(req.headers);
-  if (!old) {
-    if (!appKey() && path !== 'legal') return reply(503, { error: "This app's Tavvi.app app key isn't set yet (Settings, Site settings)." });
-    if (!verifyTavviSignature({ appKey: appKey(), method: req.method, path: req.url, body: raw, header: req.headers['x-tavvi-signature'] })) {
-      return reply(401, { error: 'Missing, wrong or old X-Tavvi-Signature.' });
-    }
+  if (!appKey()) return reply(503, { error: "This app's Tavvi.app app key isn't set yet (Settings, Site settings)." });
+  if (!verifyTavviSignature({ appKey: appKey(), method: req.method, path: req.url, body: raw, header: req.headers['x-tavvi-signature'] })) {
+    return reply(401, { error: 'Missing, wrong or old X-Tavvi-Signature.' });
   }
   const version = req.headers['x-hub-version'];
   if (version && version !== HUB_VERSION) return reply(400, { error: `X-Hub-Version ${version} isn't known here: this app speaks version ${HUB_VERSION}.` });
   const found = route(req.method, path);
   if (!found) return reply(404, { error: 'There is nothing at that address in this app.' });
-  const actor = readActor(req.headers['x-hub-actor']) || (old ? { id: null, username: 'Network Manager' } : null);
+  const actor = readActor(req.headers['x-hub-actor']);
   if (found.action && !actor) return reply(400, { error: 'An action needs X-Hub-Actor: who in the Network Manager asked.' });
   let body = {};
   try { body = raw ? JSON.parse(raw) : {}; } catch { return reply(400, { error: 'Invalid JSON' }); }

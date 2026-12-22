@@ -16,12 +16,12 @@ if (!fs.existsSync(path.join(clientDir, 'index.html'))) {
   process.exit(1);
 }
 
-// A stand-in Knowledge Bank: the hub says Claude is available, and Claude reads the test receipt.
+// A stand-in api.tavvi.app: it says Claude is available, and Claude reads the test receipt.
 const bank = http.createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   if (req.headers['x-api-key'] !== 'kb_e2e' && req.headers.authorization !== 'Bearer kb_e2e') { res.statusCode = 401; res.end('{}'); return; }
-  if (req.url === '/api/hub') { res.end(JSON.stringify({ app: { name: 'mileage-tracker' }, providers: [{ id: 'anthropic', name: 'Anthropic', ready: true }] })); return; }
-  if (req.url === '/anthropic/v1/messages') {
+  if (req.url === '/v1') { res.end(JSON.stringify({ app: 'mileage', name: 'Mileage Tracker', features: { ai: true } })); return; }
+  if (req.url === '/v1/ai/anthropic/v1/messages') {
     const text = JSON.stringify({ date: '', amount: '59.19', litres: '42.31', pricePerLitre: '139.9', retailer: 'TESCO EXTRA' });
     res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }));
     return;
@@ -30,7 +30,7 @@ const bank = http.createServer((req, res) => {
 }).listen(3297, '127.0.0.1');
 
 const env = {
-  KNOWLEDGE_BANK_URL: 'http://127.0.0.1:3297', KNOWLEDGE_BANK_KEY: 'kb_e2e',
+  TAVVI_API_URL: 'http://127.0.0.1:3297', TAVVI_APP_KEY: 'kb_e2e',
   ADMIN_PASSWORD: 'first-admin-pass',
   // Password reset emails go to a mail server the test runs itself.
   APP_URL: 'http://127.0.0.1:3190', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3195',

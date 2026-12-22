@@ -250,21 +250,8 @@ export async function removeAnnouncement(id, admin, ip) {
 api.delete('/api/admin/announcements/:id', async (req) => removeAnnouncement(req.params.id, await authenticateAdmin(req), req.ip));
 
 // ───────────────────────── Legal copy from the Network Manager ─────────────────────────
-// The bank pushes the copy with PUT /api/hub/legal and its hub key (HUB_API_KEY). The app keeps its own copy, so the
+// The bank pushes the copy with PUT /api/hub/legal. The app keeps its own copy, so the
 // pages still show when the bank is down, and shows the newest one whose date has come.
-
-const sameKey = (given, wanted) => {
-  const a = crypto.createHash('sha256').update(String(given)).digest();
-  const b = crypto.createHash('sha256').update(String(wanted)).digest();
-  return crypto.timingSafeEqual(a, b);
-};
-
-/** The older way in, for the legal copy only: the bearer key HUB_API_KEY, for a server without the app key. */
-export function oldHubKeyOk(headers) {
-  const wanted = (setting('HUB_API_KEY') || '').trim();
-  const header = String(headers.authorization || '');
-  return !!wanted && header.startsWith('Bearer ') && sameKey(header.slice(7), wanted);
-}
 
 /** Save the documents the Network Manager published. Returns how many. */
 export async function saveLegal(documents) {

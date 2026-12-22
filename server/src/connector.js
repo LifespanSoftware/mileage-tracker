@@ -15,7 +15,8 @@ import { logError } from './errors.js';
 import { appUrl, mailConfigured } from './mail.js';
 import { takeHandoff } from './tavvi.js';
 import { signInMode } from './settings.js';
-import { getKeep, backupSchedule, defaultTargets, s3Configured } from './backup.js';
+import { getKeep, backupSchedule, defaultTargets, s3Configured, NETWORK_RESTORE } from './backup.js';
+import { netdb } from './networkdb.js';
 import { requestChange, decideChange, changeOut } from './changes.js';
 import { needsAttention, checklist, markLine, featureList } from './admin.js';
 import { listJobs } from './jobs.js';
@@ -320,6 +321,7 @@ const TOOLS = [
         knowledgeBank: kbConfigured() ? 'set up: remember works, and receipts can be read with AI through it' : 'not set up',
         users: { total: counts.users, canSignIn: counts.active_users },
         journeys: { total: counts.journeys, latest: counts.latest_journey }, fuelPurchases: counts.fuel_purchases,
+        database: { runsOn: netdb.onNetwork() ? 'the network database (Network Manager, Database)' : 'its own database', ...netdb.inUse() },
         backups: {
           schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep(),
           lastGood: last ? { at: last.created_at, filename: last.filename, place: last.target } : null,
@@ -405,6 +407,7 @@ const TOOLS = [
       const { rows } = await query('SELECT id, created_at, filename, target, size_bytes, status, error, created_by FROM backups ORDER BY created_at DESC, id DESC LIMIT 20');
       return {
         schedule: backupSchedule(), places: defaultTargets(), keep: await getKeep(), s3Configured: s3Configured(),
+        ...(netdb.onNetwork() ? { note: `The Network Manager backs this app up now. ${NETWORK_RESTORE}` } : {}),
         recent: rows.map((b) => ({ id: b.id, at: b.created_at, filename: b.filename, place: b.target, bytes: b.size_bytes === null ? null : Number(b.size_bytes), status: b.status, error: b.error, by: b.created_by })),
       };
     },
@@ -590,7 +593,7 @@ const TOOLS = [
       if (!text) throw new HttpError(400, 'Say what to remember');
       if (!kbConfigured()) throw new HttpError(400, "The Knowledge Bank isn't set up on this server (Site settings, Knowledge Bank)");
       const ok = await kbRemember(text, { kind, topic });
-      if (!ok) throw new HttpError(502, "The Knowledge Bank didn't take it; check the address and hub key on Site settings");
+      if (!ok) throw new HttpError(502, "The Knowledge Bank didn't take it; check the Tavvi.app app key on Site settings");
       return { remembered: true };
     },
   },

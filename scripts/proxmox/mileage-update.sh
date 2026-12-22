@@ -209,6 +209,8 @@ adopt_current() {
 backup_db() { # backup_db NAME: a database backup in $PRE, keeping the newest three
   mkdir -p "$PRE" &&
   docker compose exec -T db pg_dump -U mileage -Fc mileage >"$PRE/$1-$(date +%Y%m%d-%H%M%S).dump" &&
+  # On the Tavvi.app network database, the Network Manager makes the backup that matters (versions before 1.2.14 don't have the file).
+  docker compose exec -T app sh -c '[ ! -f src/network-backup.js ] || exec node src/network-backup.js "$1"' sh "$1" &&
   { ls -1t "$PRE"/*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f; true; }
 }
 wait_for() { # wait_for VERSION: until the app answers with it, up to three minutes

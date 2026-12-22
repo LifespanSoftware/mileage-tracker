@@ -8,15 +8,15 @@ import { Field, useToast } from './ui.jsx';
 const DISMISSED = 'mt.dismissed-notices';
 const dismissed = () => { try { return JSON.parse(localStorage.getItem(DISMISSED) || '[]'); } catch { return []; } };
 
-/** Banners an admin wrote, and a notice after an important change to the privacy policy or terms; each goes away once dismissed. */
+/** Banners an admin or the Network Manager wrote (one whose words change shows again), and a notice after an important change to the privacy policy or terms; each goes away once dismissed. */
 export function Announcements() {
   const [items, setItems] = useState([]);
   useEffect(() => {
     api('GET', '/announcements').then((r) => {
-      const list = r.announcements.map((a) => ({ key: `a:${a.id}`, text: a.text, level: a.level }));
+      const list = r.announcements.map((a) => ({ key: `a:${a.id}:${a.text}`, old: `a:${a.id}`, text: a.text, level: a.level }));
       if (r.legalNotice) list.push({ key: `l:${r.legalNotice.kind}:${r.legalNotice.version}`, text: `We changed our ${r.legalNotice.kind === 'terms' ? 'terms' : r.legalNotice.kind === 'cookies' ? 'cookies page' : 'privacy policy'}.`, level: 'info', href: r.legalNotice.url });
       const seen = dismissed();
-      setItems(list.filter((i) => !seen.includes(i.key)));
+      setItems(list.filter((i) => !seen.includes(i.key) && !seen.includes(i.old)));
     }, () => {});
   }, []);
   const hide = (key) => {
@@ -24,7 +24,8 @@ export function Announcements() {
     setItems((l) => l.filter((i) => i.key !== key));
   };
   return items.map((i) => (
-    <div key={i.key} className={`syncbar ${i.level === 'warn' ? 'syncbar-maintenance' : ''}`} role="status">
+    <div key={i.key} className={`syncbar ${i.level === 'warn' || i.level === 'important' ? 'syncbar-maintenance' : ''}`} role="status">
+      {i.level === 'important' && <strong>Important: </strong>}
       {i.href ? <a href={i.href} target="_blank" rel="noopener">{i.text} Read it.</a> : i.text}{' '}
       <button type="button" className="btn btn-quiet" onClick={() => hide(i.key)} aria-label="Dismiss">×</button>
     </div>

@@ -202,7 +202,8 @@ export async function replyToMessage(id, text, admin, ip) {
 // ───────────────────────── Announcements ─────────────────────────
 
 export const activeAnnouncements = async () => (await query(
-  `SELECT id, text, level FROM announcements WHERE until_at IS NULL OR until_at > now() ORDER BY created_at DESC LIMIT 5`)).rows;
+  `SELECT id, text, level FROM announcements WHERE (starts_at IS NULL OR starts_at <= now()) AND (until_at IS NULL OR until_at > now())
+   ORDER BY coalesce(starts_at, created_at) DESC LIMIT 5`)).rows;
 
 /** The banner, and a notice when the legal copy changed in an important way (people see it once per version). */
 api.get('/api/announcements', async () => ({ announcements: await activeAnnouncements(), legalNotice: await legalNotice() }));
@@ -217,23 +218,36 @@ api.post('/api/admin/announcements', async (req) => {
   return { ok: true, id: await addAnnouncement(req.body, admin, req.ip) };
 });
 
+/** Adds one, or changes it when it has an id that is already here: the Network Manager gives each of its own an id. */
 export async function addAnnouncement(body, admin, ip) {
   const text = clip(body.text, 500).trim();
   if (!text) throw new HttpError(400, 'Write the announcement first');
-  const until = body.until ? new Date(body.until) : null;
-  if (until && Number.isNaN(until.getTime())) throw new HttpError(400, 'That end date is not a date');
-  const level = ['warn', 'warning', 'important'].includes(body.level) ? 'warn' : 'info';
-  const { rows } = await query('INSERT INTO announcements (text, level, until_at, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [text, level, until, admin.username]);
-  await audit(admin, 'announcement.create', { target: rows[0].id, ip });
+  if (body.id !== undefined && !UUID_RE.test(String(body.id))) throw new HttpError(400, 'The id must be a UUID');
+  const date = (v, name) => {
+    const d = v ? new Date(v) : null;
+    if (d && Number.isNaN(d.getTime())) throw new HttpError(400, `That ${name} date is not a date`);
+    return d;
+  };
+  const from = date(body.from, 'start');
+  const until = date(body.until, 'end');
+  if (from && until && until <= from) throw new HttpError(400, 'It must end after it starts');
+  const level = body.level === 'important' ? 'important' : ['warn', 'warning'].includes(body.level) ? 'warn' : 'info';
+  const { rows } = await query(
+    `INSERT INTO announcements (id, text, level, starts_at, until_at, created_by) VALUES (coalesce($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6)
+     ON CONFLICT (id) DO UPDATE SET text=excluded.text, level=excluded.level, starts_at=excluded.starts_at, until_at=excluded.until_at
+     RETURNING id, (xmax = 0) AS added`, [body.id ?? null, text, level, from, until, admin.username]);
+  await audit(admin, rows[0].added ? 'announcement.create' : 'announcement.update', { target: rows[0].id, ip });
   return rows[0].id;
 }
-api.delete('/api/admin/announcements/:id', async (req) => {
-  const admin = await authenticateAdmin(req);
-  if (!UUID_RE.test(req.params.id)) throw new HttpError(404, 'Not found');
-  await query('DELETE FROM announcements WHERE id=$1', [req.params.id]);
-  await audit(admin, 'announcement.delete', { target: req.params.id, ip: req.ip });
+/** Takes one off, or 404 when it isn't there. */
+export async function removeAnnouncement(id, admin, ip) {
+  if (!UUID_RE.test(id)) throw new HttpError(404, 'Not found');
+  const { rowCount } = await query('DELETE FROM announcements WHERE id=$1', [id]);
+  if (!rowCount) throw new HttpError(404, 'Not found');
+  await audit(admin, 'announcement.delete', { target: id, ip });
   return { ok: true };
-});
+}
+api.delete('/api/admin/announcements/:id', async (req) => removeAnnouncement(req.params.id, await authenticateAdmin(req), req.ip));
 
 // ───────────────────────── Legal copy from the Network Manager ─────────────────────────
 // The bank pushes the copy with PUT /api/hub/legal and its hub key (HUB_API_KEY). The app keeps its own copy, so the

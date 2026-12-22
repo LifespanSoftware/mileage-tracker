@@ -375,11 +375,13 @@ CREATE TABLE IF NOT EXISTS support_me_too (
 CREATE TABLE IF NOT EXISTS announcements (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   text       TEXT NOT NULL,
-  level      TEXT NOT NULL DEFAULT 'info',                   -- info | warn
+  level      TEXT NOT NULL DEFAULT 'info',                   -- info | warn | important
   until_at   TIMESTAMPTZ,
   created_by TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- When it starts showing (NULL: at once). The Network Manager sets it.
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS starts_at TIMESTAMPTZ;
 
 -- The privacy policy, terms and cookies copy published in the Network Manager (PUT /api/hub/legal): the app keeps its own copy.
 CREATE TABLE IF NOT EXISTS legal_documents (

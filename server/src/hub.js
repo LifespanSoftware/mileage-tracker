@@ -15,7 +15,7 @@ import { updateStatus, requestUpdate } from './updates.js';
 import { getKeep, backupSchedule, runBackup, exclusive } from './backup.js';
 import { maintenanceOn, maintenanceMessage, saveSettings } from './settings.js';
 import {
-  STATUSES, activeAnnouncements, addAnnouncement, hubMessage, oldHubKeyOk, replyToMessage, saveLegal, setMessageStatus,
+  STATUSES, activeAnnouncements, addAnnouncement, hubMessage, oldHubKeyOk, removeAnnouncement, replyToMessage, saveLegal, setMessageStatus,
 } from './support.js';
 import { TODO_STATUSES, PRIORITIES, addTodo, changeTodo, listTodo } from './ideas.js';
 import { approveUser, rejectUser, waitingUser } from './signup.js';
@@ -289,6 +289,7 @@ const ACTIONS = {
   'PUT maintenance': setMaintenance,
   'PUT flags/:id': async ({ id, body, actor, ip }) => ({ ok: true, ...flagOut(await setFeature(id, body.on, actor, ip)) }),
   'POST announcements': async ({ body, actor, ip }) => ({ ok: true, id: await addAnnouncement(body, actor, ip) }),
+  'DELETE announcements/:id': async ({ id, actor, ip }) => removeAnnouncement(id, actor, ip),
 };
 
 /** The handler for a call, trying the exact address before one with an id: { run, action, id }, or null. */

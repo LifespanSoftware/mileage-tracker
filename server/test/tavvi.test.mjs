@@ -132,6 +132,18 @@ ok((await bank.hub('PUT', '/maintenance', { on: false })).j.on === false, 'and o
 ok((await bank.hub('PUT', '/flags/journeyImport', { on: false })).j.on === false && (await bank.hub('GET', '/flags')).j.items.find((f) => f.name === 'journeyImport').on === false, 'a feature can be switched off');
 await bank.hub('POST', '/announcements', { text: 'New rates in April', level: 'info' });
 ok((await call('GET', '/api/announcements')).j.announcements.some((a) => a.text === 'New rates in April'), 'an announcement shows in the app');
+{
+  const id = '0b9f6a52-6f0e-4a57-9a58-2f1c5f0f8a01';
+  const shown = async () => (await call('GET', '/api/announcements')).j.announcements.filter((a) => a.id === id);
+  ok((await bank.hub('POST', '/announcements', { id, text: 'Maintenance on Sunday', level: 'warning' })).j.id === id, "it keeps the Network Manager's id");
+  await bank.hub('POST', '/announcements', { id, text: 'Maintenance on Monday', level: 'important' });
+  let now = await shown();
+  ok(now.length === 1 && now[0].text === 'Maintenance on Monday' && now[0].level === 'important', 'the same id again changes it', now);
+  await bank.hub('POST', '/announcements', { id, text: 'Later', from: new Date(Date.now() + 86_400_000).toISOString() });
+  ok((await shown()).length === 0, 'and it waits for its start');
+  ok((await bank.hub('POST', '/announcements', { id: 'nope', text: 'x' })).s === 400, 'an id that is not one is refused');
+  ok((await bank.hub('DELETE', `/announcements/${id}`)).s === 200 && (await bank.hub('DELETE', `/announcements/${id}`)).s === 404, 'the Network Manager can end it, once');
+}
 
 // ── The outbox when the bank is down ──
 await sendNow();

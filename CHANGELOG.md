@@ -26,6 +26,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
   canonical link, a sharing card and structured data.
 - **Claude connector:** `error_groups`, `server_log`, `notifications`, `probe` and `run_checks`, and requests to run a job, switch
   maintenance mode or resolve an error.
+- **Announcements** written in the Network Manager can be changed and ended there, can start later, and *Important* ones say so.
+  A dismissed one comes back only when its words change.
 - Automatic accessibility checks (WCAG 2.2 AA) of the public pages and main screens in the browser test, light and dark.
 
 ### Changed
@@ -48,6 +50,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - In the Network Manager, open Mileage Tracker: the report you sent, the last backup and the scheduled jobs are there.
 - Open /status while signed out: it lists signing in, saving and sending email.
 - Settings → Help and your data: Download my data saves a file with your journeys.
+- In the Network Manager → Announcements, post an Important one to Mileage Tracker: it shows at the top of the app. Dismiss it, then change its words there: it comes back once. End it now: it is gone after a reload.
 
 ## [1.2.13] - 2026-12-21
 

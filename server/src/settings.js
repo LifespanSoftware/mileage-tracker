@@ -64,7 +64,18 @@ export const FIELDS = {
   KNOWLEDGE_BANK_URL: { check: (v) => (/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v) ? null : 'must start with https:// (or http://)') },
   KNOWLEDGE_BANK_KEY: { secret: true },
   HUB_API_KEY: { secret: true },
+  TAVVI_API_URL: { check: (v) => (/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(v) ? null : 'must start with https:// (or http://)') },
+  TAVVI_APP_KEY: { secret: true, check: (v) => (/\s/.test(v) ? "can't contain spaces" : null) },
+  TAVVI_CLIENT_ID: { check: (v) => (/^[A-Za-z0-9._-]{1,60}$/.test(v) ? null : "must be the app's name in Network Manager, Apps") },
+  SIGN_IN_MODE: { check: (v) => (['local', 'both', 'tavvi'].includes(v) ? null : 'must be local, both or tavvi') },
+  TAVVI_ADMIN_TWO_STEP: { check: bool },
 };
+
+/** How people sign in: with a password here (local, the default), either way (both), or with Tavvi.app only (tavvi). */
+export function signInMode() {
+  const ready = !!(setting('TAVVI_APP_KEY') && /^https?:\/\//.test(setting('APP_URL') || ''));
+  return ready && ['both', 'tavvi'].includes(setting('SIGN_IN_MODE')) ? setting('SIGN_IN_MODE') : 'local';
+}
 
 // ── Feature flags: parts of the app an admin can switch off without a release. All on unless switched off. ──
 export const FEATURES = {

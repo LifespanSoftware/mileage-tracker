@@ -16,6 +16,11 @@ import { logError } from './errors.js';
 import { handlePublic } from './support.js';
 import { handleSignup } from './signup.js';
 import { notFoundPage } from './pages.js';
+import { handleHub } from './hub.js';
+import { handleTavvi } from './tavvi.js';
+import { captureConsole } from './serverlog.js';
+
+captureConsole();
 
 const CLIENT_DIR = path.resolve(process.env.CLIENT_DIR || 'public');
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
@@ -31,7 +36,7 @@ function clientIp(req) {
 }
 
 // What still answers everyone in maintenance mode: signing in (which then lets only admins through) and its options.
-const MAINTENANCE_OPEN = new Set(['/api/auth/login', '/api/auth/options', '/api/auth/logout', '/api/public/status']);
+const MAINTENANCE_OPEN = new Set(['/api/auth/login', '/api/auth/options', '/api/auth/logout', '/api/auth/tavvi', '/api/public/status']);
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -41,6 +46,10 @@ async function handle(req, res) {
     const database = await databaseFormat();
     return sendJson(res, 200, { ok: true, version: APP_VERSION, database, ...(maintenanceOn() ? { maintenance: true } : {}) });
   }
+
+  // The Network Manager and Tavvi.app reach the app in maintenance mode too (that's how it is switched off from there).
+  if (pathname === '/api/hub' || pathname.startsWith('/api/hub/')) return handleHub(req, res, url, clientIp(req));
+  if (await handleTavvi(req, res, url, clientIp(req))) return;
 
   // Maintenance mode: only admins use the server. The app keeps working on people's devices and syncs later.
   if (pathname.startsWith('/api/') && maintenanceOn() && !MAINTENANCE_OPEN.has(pathname)) {

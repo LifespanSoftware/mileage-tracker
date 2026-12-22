@@ -20,7 +20,7 @@ const SECURITY_HEADERS = {
   // Nothing here is public: every page is the app or a sign-in, so search engines are told to leave it all out.
   'X-Robots-Tag': 'noindex, nofollow',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.tavvi.app; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.tavvi.app; img-src 'self' data: blob: https://cdn.tavvi.app; style-src 'self' 'unsafe-inline'; " +
     "worker-src 'self' blob:; connect-src 'self' https://api.tavvi.app; manifest-src 'self'; frame-ancestors 'none'; " +
     "base-uri 'self'; form-action 'self'",
 };

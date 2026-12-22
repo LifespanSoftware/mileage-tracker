@@ -19,6 +19,9 @@ const NEW_PW = 'after-the-reset-7';
 const FOCUS = 'Ford Focus AB12 CDE';
 const VAN = 'Transit van XY70 ZZZ';
 
+const ALTCHA = `customElements.define('altcha-widget', class extends HTMLElement { connectedCallback() {
+  setTimeout(() => this.dispatchEvent(new CustomEvent('statechange', { detail: { state: 'verified', payload: 'good' } })), 50); } });`;
+
 const step = (name) => console.log(`PASS ${name}`);
 const browser = await chromium.launch();
 const mail = await startSmtpSink(Number(process.env.SMTP_PORT));
@@ -37,6 +40,8 @@ async function newDevice() {
   page.on('pageerror', (e) => problems.push(e.message));
   // Nothing may be fetched from another origin.
   await context.route((url) => url.origin !== new URL(BASE).origin, (route) => { problems.push(`external request: ${route.request().url()}`); route.abort(); });
+  // …except the network's check that you are a person, on "Forgot your password?": a stand-in that passes at once.
+  await context.route('https://cdn.tavvi.app/altcha/**', (route) => route.fulfill({ contentType: 'text/javascript', body: ALTCHA }));
   return page;
 }
 

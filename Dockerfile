@@ -20,6 +20,7 @@ ARG PG_CLIENT_VERSION=16
 RUN apk add --no-cache "postgresql${PG_CLIENT_VERSION}-client" tzdata wget samba-client
 WORKDIR /app
 COPY server/package.json ./
+COPY server/vendor ./vendor
 RUN npm install --omit=dev --no-audit --no-fund
 COPY server/src ./src
 # Shown in the app (What's new) and read for the release checklist.

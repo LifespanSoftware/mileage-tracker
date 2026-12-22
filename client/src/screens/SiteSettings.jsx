@@ -26,6 +26,11 @@ const FIELD = {
   },
   KNOWLEDGE_BANK_URL: { label: 'Address', hint: "The bank's own address, like https://bank.example.com", type: 'url' },
   KNOWLEDGE_BANK_KEY: { label: 'Hub key', hint: "From the bank's admin page: Apps, Issue hub key" },
+  TAVVI_APP_KEY: { label: 'App key', hint: 'From the Network Manager: Apps, Mileage Tracker, App key. One key for sign-in, the hub, memory, AI and pictures' },
+  SIGN_IN_MODE: { label: 'How people sign in', hint: 'Both is a good way to start. With Tavvi.app only, administrators can still use a password at your site address followed by /#local', choices: [['', 'Password here (default)'], ['both', 'Both'], ['tavvi', 'Tavvi.app only']] },
+  TAVVI_ADMIN_TWO_STEP: { label: 'Administrators need two-step sign-in at Tavvi.app', choices: [['', 'Yes (default)'], ['true', 'Yes'], ['false', 'No']] },
+  TAVVI_CLIENT_ID: { label: 'Name in the Network Manager', hint: 'Only if it is not mileage' },
+  TAVVI_API_URL: { label: 'Address', hint: 'Only if it is not https://api.tavvi.app', type: 'url' },
   SMB_SHARE: { label: 'Share', hint: 'Like //nas.local/backups or //192.168.1.20/backups' },
   SMB_FOLDER: { label: 'Folder on the share', hint: 'Default mileage-tracker. Made if it is not there' },
   SMB_USER: { label: 'User name', hint: 'Leave empty to connect as a guest' },
@@ -64,6 +69,33 @@ function TestKnowledgeBank({ configured }) {
     <>
       <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test the Knowledge Bank'}</button>
       {result && <p className={`small ${result.ok ? '' : 'warn-text'}`} role="status">{result.text}</p>}
+    </>
+  );
+}
+
+/** Ask Tavvi.app whether the key and the sign-in work, what is switched on, and which addresses to enter there. */
+function TestTavvi({ configured }) {
+  const [busy, setBusy] = useState(false);
+  const [r, setR] = useState(null);
+  async function test() {
+    setBusy(true);
+    try { setR(await api('POST', '/admin/settings/test-tavvi')); } catch (e) { setR({ ok: false, error: errText(e) }); } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test Tavvi.app'}</button>
+      <div role="status">
+        {r && !r.ok && <p className="small warn-text">{r.error}</p>}
+        {r?.ok && (
+          <ul className="small">
+            <li>Connected as {r.name}. {r.features.length ? `Switched on: ${r.features.join(', ')}.` : 'Nothing is switched on for it yet.'}</li>
+            {r.off.length > 0 && <li>Not switched on in the Network Manager, so not used: {r.off.join(', ')}.</li>}
+            {!r.clientIdMatches && <li className="warn-text">The key belongs to "{r.app}". Put that under Name in the Network Manager.</li>}
+            <li className={r.signIn.ok ? '' : 'warn-text'}>Sign-in: {r.signIn.ok ? 'working.' : r.signIn.message}</li>
+            {r.addresses && <li>Addresses to enter in the Network Manager: callback <code>{r.addresses.callback}</code>, sign-out <code>{r.addresses.logout}</code>, events <code>{r.addresses.events}</code></li>}
+          </ul>
+        )}
+      </div>
     </>
   );
 }
@@ -262,8 +294,12 @@ export function SiteSettingsScreen({ me, back }) {
             intro="A Windows shared folder, a NAS or a Samba server as a place for backups. Choose it under Back up to, above. Save, then test.">
             <TestSmb configured={data.smb?.configured} />
           </SettingsForm>
+          <SettingsForm title="Tavvi.app" names={['TAVVI_APP_KEY', 'SIGN_IN_MODE', 'TAVVI_ADMIN_TWO_STEP', 'TAVVI_CLIENT_ID', 'TAVVI_API_URL']} data={data} onSaved={saved}
+            intro="Joins the app to your Tavvi.app network: people can sign in with one account, and messages, errors, backups and updates show in the Network Manager. Save the key, press Test, then choose how people sign in. The site address above must be set.">
+            <TestTavvi configured={!!data.fields.find((f) => f.name === 'TAVVI_APP_KEY')?.set} />
+          </SettingsForm>
           <SettingsForm title="Knowledge Bank" names={['KNOWLEDGE_BANK_URL', 'KNOWLEDGE_BANK_KEY']} data={data} onSaved={saved}
-            intro="Your Knowledge Bank: the one place for your AI keys and for what your apps learn about how you work. With it set up, Claude can read a receipt photo when the scanner on the phone needs help (through the bank's hub key; this app holds no AI key), and the bank learns from what you approve or turn down in the Claude connector. Save, then test.">
+            intro="Your Knowledge Bank: the one place for your AI keys and for what your apps learn about how you work. With it set up, Claude can read a receipt photo when the scanner on the phone needs help (through the bank; this app holds no AI key), and the bank learns from what you approve or turn down in the Claude connector. Not needed once the Tavvi.app key is set: that is used instead. Save, then test.">
             <TestKnowledgeBank configured={!!data.knowledgeBank?.configured} />
           </SettingsForm>
           {data.updater && (

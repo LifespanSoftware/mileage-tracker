@@ -20,6 +20,9 @@ export const altchaWidget = () => (config()
   ? `<script src="${WIDGET_URL}" defer></script><altcha-widget challenge="${CHALLENGE_URL}" name="altcha" auto="onfocus" configuration='{"hideFooter":true}'></altcha-widget>`
   : '');
 
+/** The same widget for a form inside the app: its script and challenge addresses, or null when no bank is set up. */
+export const altchaForApp = () => (config() ? { script: WIDGET_URL, challenge: CHALLENGE_URL } : null);
+
 /** The hidden honeypot and time stamp fields (the honeypot is hidden with a style, so a person never fills it in). */
 export const hiddenFields = () => `<div style="position:absolute;left:-9999px" aria-hidden="true"><label>Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label></div><input type="hidden" name="t" value="${formStamp()}">`;
 

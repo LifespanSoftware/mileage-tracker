@@ -188,6 +188,45 @@ await call('PUT', '/api/connector/settings', { allowChanges: false }, admin);
 ok((await tool(access, 'save_check', { version: cv.version, line: 1, result: 'fail', note: 'x' })).isError, 'save_check needs "Let Claude suggest and request changes"');
 await call('PUT', '/api/connector/settings', { allowChanges: true }, admin);
 
+// ── The standard tools: error groups, the server's log, notifications, automatic checks ──
+ok(['error_groups', 'server_log', 'notifications', 'probe', 'run_checks', 'request_resolve_error', 'request_run_job', 'request_maintenance'].every((n) => names.includes(n)), 'the standard tools have their standard names');
+t = await tool(access, 'error_groups', { status: 'all' });
+ok(t.data.groups.some((g) => g.id === seen.id && g.times === 3 && g.status === 'open') && t.data.totals.find((x) => x.source === 'app').times >= 4, 'error_groups counts repeats and totals per source');
+ok((await tool(access, 'error_groups', { status: 'resolved' })).data.groups.every((g) => g.status === 'resolved'), 'error_groups filters by status');
+t = await tool(access, 'server_log', { words: 'listening port' });
+ok(t.data.lines.length === 1 && t.data.lines[0].level === 'info', 'server_log finds what the server printed');
+t = await tool(access, 'server_log', { limit: 500 });
+ok(!/adminpass123|admin account "admin"/.test(t.text), 'server_log has no passwords or usernames');
+ok((await tool(access, 'server_log', { since: 'yesterday' })).isError && (await tool(access, 'server_log', { since: '2099-01-01T00:00:00Z' })).data.lines.length === 0, 'server_log checks and uses since');
+ok((await tool(access, 'notifications', { unread_only: true })).data.notifications.every((n) => !n.read), 'notifications shows the bell');
+const good = [{ path: '/api/health', status: 200, contains: ['"ok":true'], headers: { 'x-content-type-options': 'nosniff' } }, { tool: 'app_status', contains: 'needsAttention' }];
+t = await tool(access, 'probe', { steps: good });
+ok(t.data.ok && t.data.results.length === 2, 'probe runs steps and saves nothing');
+t = await tool(access, 'probe', { steps: [{ path: '/no-such-page', status: 200 }, { path: '/api/health', absent: ['version'] }] });
+ok(!t.data.ok && t.data.results.every((x) => !x.ok), 'probe says which steps failed');
+ok((await tool(access, 'probe', { steps: [{ path: '//evil.example/' }] })).isError && (await tool(access, 'probe', { steps: [] })).isError, 'probe only reaches this app');
+t = await tool(access, 'probe', { steps: [{ tool: 'request_backup', args: { reason: 'x' } }, { tool: 'save_check' }, { tool: 'run_checks' }] });
+ok(t.data.results.every((x) => !x.ok && /read-only/.test(x.saw)), 'a check can only use read-only tools');
+ok((await tool(access, 'save_check', { version: cv.version, line: 2, steps: good })).isError, 'covers part needs by_hand');
+ok((await tool(access, 'save_check', { version: cv.version, line: 2 })).isError, 'a check needs a result or steps');
+t = await tool(access, 'save_check', { version: cv.version, line: 2, steps: good, covers: 'part', by_hand: 'Look at it on a phone' });
+ok(t.data.saved.ok && t.data.saved.line === 2, 'save_check with steps runs them');
+t = await tool(access, 'run_checks');
+ok(t.data.ran === 1 && t.data.failed === 0, 'run_checks runs the kept checks');
+const line2 = (await tool(access, 'checklist', { version: cv.version })).data.versions[0].lines[1];
+ok(line2.claude.result === 'pass' && /Look at it on a phone/.test(line2.claude.note) && line2.person === null, "the result is Claude's mark, not the person's");
+const approve = async (name, args) => {
+  const q = (await tool(access, name, { ...args, reason: 'test' })).data.request;
+  return (await call('POST', `/api/connector/requests/${q.id}/approve`, null, admin)).j.request;
+};
+ok((await tool(access, 'request_run_job', { job: 'nope', reason: 'x' })).isError, 'an unknown job is refused');
+ok((await approve('request_run_job', { job: 'receipt-tidy' })).status === 'applied', 'an approved job runs');
+ok((await approve('request_resolve_error', { error_id: seen.id })).status === 'applied', 'request_resolve_error');
+ok((await tool(access, 'request_maintenance', { on: false, reason: 'x' })).isError, 'maintenance that is already off is refused');
+ok((await approve('request_maintenance', { on: true, message: 'Back at noon' })).status === 'applied'
+  && (await call('GET', '/api/auth/options')).j.maintenance === 'Back at noon', 'approved maintenance turns on with its message');
+ok((await approve('request_maintenance', { on: false })).status === 'applied' && (await call('GET', '/api/auth/options')).j.maintenance === null, 'and off again');
+
 // ── Updates: app_status shows them, request_update and request_rollback wait for approval ──
 t = await tool(access, 'app_status');
 const up = t.data.updates;

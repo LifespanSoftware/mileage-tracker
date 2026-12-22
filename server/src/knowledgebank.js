@@ -2,10 +2,13 @@
 // Set on Site settings (the bank's address and this app's hub key, from the bank's admin page: Apps → Issue
 // hub key), or with KNOWLEDGE_BANK_URL and KNOWLEDGE_BANK_KEY in the environment. With either missing,
 // nothing here does anything and the app works as before. Read on every call, so a change needs no restart.
+// With the Tavvi.app app key set (tavviapi.js) everything goes to api.tavvi.app/v1 with that one key instead, and the
+// two settings above are only the fallback for a server that hasn't moved over.
 //  - AI: ai.js sends Claude requests through `${url}/anthropic` with the hub key; the app has no AI key itself.
 //  - Learning: lasting facts go to /api/remember, and an admin approving or turning down what Claude asked for
 //    or suggested goes to /api/feedback. Fire-and-forget: 4 s timeout, never throws, never holds a request up.
 import { setting, onSettingsChange } from './settings.js';
+import { appKey, apiUrl, testApi } from './tavviapi.js';
 
 const TIMEOUT = 4000;
 const SOURCE = 'Mileage Tracker';
@@ -23,11 +26,12 @@ export function cleanUrl(u) {
   return (x.origin + p).replace(/\/+$/, '');
 }
 
-/** { url, key } when both are set, else null. */
+/** { url, key, ai } when the app key (or the older address and hub key) is set, else null. `ai` is where Claude's requests go. */
 export function config() {
+  if (appKey()) return { url: apiUrl(), key: appKey(), ai: `${apiUrl()}/v1/ai/anthropic`, v1: true };
   const url = cleanUrl(setting('KNOWLEDGE_BANK_URL'));
   const key = String(setting('KNOWLEDGE_BANK_KEY') || '').trim();
-  return url && key ? { url, key } : null;
+  return url && key ? { url, key, ai: `${url}/anthropic` } : null;
 }
 export const configured = () => !!config();
 
@@ -38,6 +42,10 @@ let hub = { at: 0, result: null };
 export async function test() {
   const c = config();
   if (!c) return { ok: false, error: 'Add the Knowledge Bank address and hub key first' };
+  if (c.v1) {
+    const r = await testApi();
+    return remember4(c, r.ok ? { ok: true, app: { name: r.name }, ai: r.ai, providers: r.ai ? ['Claude'] : [], anthropic: r.ai } : r);
+  }
   let r;
   try {
     r = await fetch(`${c.url}/api/hub`, { headers: { 'x-api-key': c.key, accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
@@ -83,9 +91,9 @@ export function post(path, body) {
   if (!c) return Promise.resolve(false);
   const p = (async () => {
     try {
-      const r = await fetch(c.url + path, {
+      const r = await fetch(c.v1 ? `${c.url}/v1/memory${path.replace(/^\/api/, '')}` : c.url + path, {
         method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
-        headers: { 'content-type': 'application/json', 'x-api-key': c.key },
+        headers: { 'content-type': 'application/json', ...(c.v1 ? { authorization: `Bearer ${c.key}` } : { 'x-api-key': c.key }) },
         body: JSON.stringify(body),
       });
       if (!r.ok) console.warn(`Knowledge Bank ${path}: HTTP ${r.status}`);

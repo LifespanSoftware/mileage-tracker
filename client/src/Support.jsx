@@ -1,7 +1,8 @@
 // Help, support and legal for people using the app: contact, report a problem, suggest an idea, download my data,
 // delete my account (all under Settings → Help and your data), the announcement banner, and the admin's inbox.
 import { useEffect, useState } from 'react';
-import { api, session, OfflineError } from './api.js';
+import { api, session, saveBlob, OfflineError } from './api.js';
+import { shrink } from './receipts.js';
 import { Field, useToast } from './ui.jsx';
 
 const DISMISSED = 'mt.dismissed-notices';
@@ -30,7 +31,16 @@ export function Announcements() {
   ));
 }
 
+const base64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1]);
+  r.onerror = () => reject(new Error("That picture can't be read"));
+  r.readAsDataURL(blob);
+});
+
 function Message({ kind, onSent }) {
+  const [picture, setPicture] = useState(null);
+  const [round, setRound] = useState(0);   // a new file field after sending, so it is empty again
   const toast = useToast();
   const [text, setText] = useState('');
   const [error, setError] = useState(null);
@@ -42,8 +52,10 @@ function Message({ kind, onSent }) {
     e.preventDefault();
     setError(null);
     try {
-      await api('POST', '/feedback', { kind, text, page: location.hash.slice(1), version: __APP_VERSION__ });
+      await api('POST', '/feedback', { kind, text, page: location.hash.slice(1), version: __APP_VERSION__, screenshot: picture ? await base64(await shrink(picture)) : undefined });
       setText('');
+      setPicture(null);
+      setRound((n) => n + 1);
       toast(idea ? 'Thank you, your idea is sent' : 'Thank you, your report is sent');
       loadIdeas();
       onSent?.();
@@ -68,6 +80,11 @@ function Message({ kind, onSent }) {
         <Field label={idea ? 'Your idea' : 'What went wrong?'} hint={idea ? '' : 'The page, the version and any error you just had are sent with it.'} error={error}>
           {(id) => <textarea id={id} rows={4} maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} />}
         </Field>
+        {!idea && (
+          <Field key={round} label="Screenshot (optional)" hint="Check it shows nothing you would rather keep private.">
+            {(id) => <input id={id} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setPicture(e.target.files[0] || null)} />}
+          </Field>
+        )}
         <button type="submit" className="btn btn-primary" disabled={!text.trim()}>Send</button>
       </form>
     </section>
@@ -121,7 +138,9 @@ function EmailPrefs() {
   );
 }
 
-function YourData({ onDeleted }) {
+function YourData({ user, onDeleted }) {
+  // Someone who only signs in with Tavvi.app has no password here; the server asks for a recent sign-in instead.
+  const hasPassword = user.hasPassword !== false;
   const toast = useToast();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -150,9 +169,10 @@ function YourData({ onDeleted }) {
       <h3>Delete my account</h3>
       <p className="muted small">Your journeys, fuel, receipts, vehicles and rates are deleted for good. If you use a Tavvi.app account, delete that at tavvi.app too.</p>
       <form onSubmit={remove} noValidate>
-        <Field label="Your password">{(id) => <input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
+        {hasPassword ? <Field label="Your password">{(id) => <input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
+          : <p className="small">Sign out and in again with Tavvi.app first, then delete within 10 minutes.</p>}
         <Field label="Type DELETE to confirm" error={error}>{(id) => <input id={id} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />}</Field>
-        <button type="submit" className="btn btn-danger-quiet" disabled={!password || confirm !== 'DELETE'}>Delete my account</button>
+        <button type="submit" className="btn btn-danger-quiet" disabled={(hasPassword && !password) || confirm !== 'DELETE'}>Delete my account</button>
       </form>
     </section>
   );
@@ -170,6 +190,11 @@ function AdminInbox() {
   };
   useEffect(load, []);
   const run = async (fn) => { try { await fn(); load(); } catch (err) { toast(err.message, 'error'); } };
+  const screenshot = async (m) => {
+    const res = await fetch(`/api/admin/messages/${m.id}/screenshot`, { headers: { Authorization: `Bearer ${session.token}` } });
+    if (!res.ok) throw new Error('Could not open the screenshot');
+    saveBlob(await res.blob(), `report-${m.id.slice(0, 8)}.${(res.headers.get('content-type') || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png'}`);
+  };
   const reply = (m) => { const t = window.prompt(`Reply to ${m.email}:`); if (t) run(() => api('POST', `/admin/messages/${m.id}/reply`, { text: t })); };
   return (
     <>
@@ -181,6 +206,7 @@ function AdminInbox() {
             {m.kind === 'idea' && ` · ${m.meToo} me too`}<br />{m.text}
             <br /><span className="muted small">{[m.name, m.email, m.page && `page ${m.page}`, m.version && `v${m.version}`, m.errorId && `error #${m.errorId}`].filter(Boolean).join(' · ')}</span>
             <br />{m.email && <button type="button" className="btn btn-quiet" onClick={() => reply(m)}>Reply by email</button>}
+            {m.hasScreenshot && <button type="button" className="btn btn-quiet" onClick={() => run(() => screenshot(m))}>Download screenshot</button>}
             {m.status !== 'closed' && <button type="button" className="btn btn-quiet" onClick={() => run(() => api('POST', `/admin/messages/${m.id}/status`, { status: 'closed' }))}>Close</button>}
           </li>))}</ul>
       </section>
@@ -209,7 +235,7 @@ export function SupportScreen({ user, back, onDeleted }) {
       <Message kind="problem" />
       <Message kind="idea" />
       <EmailPrefs />
-      <YourData onDeleted={onDeleted} />
+      <YourData user={user} onDeleted={onDeleted} />
       {user.isAdmin && <AdminInbox />}
     </div>
   );

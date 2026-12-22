@@ -8,10 +8,12 @@ import { authenticateAdmin, authenticate, hashPassword } from './auth.js';
 import { audit } from './audit.js';
 import { signupMode, selfSignupOpen } from './settings.js';
 import { mailConfigured, appUrl, sendBranded } from './mail.js';
+import { queueEvent } from './outbox.js';
 import { checkForm, noteRefusal } from './botcheck.js';
 import { notifyAdmin } from './support.js';
 import { checkUnsubscribe, unsubscribeLink, unsubscribeHeaders, EMAIL_KINDS, prefOn } from './emails.js';
 import { logError } from './errors.js';
+import { pictureUrls } from './pictures.js';
 import * as pages from './pages.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -106,7 +108,7 @@ async function confirm(req, res, url) {
   if (!user) return sendHtml(res, 400, pages.confirmPage({ token, state: 'bad', message: 'That link has expired or was already used. Create your account again to get a new one.' }));
   await audit(user, 'auth.email_confirmed', { target: user.username });
   if (user.pending_approval) {
-    notifyAdmin(`New sign-up waiting for approval (Mileage Tracker)`, `${user.display_name || user.username} (${user.username}) confirmed their email address and is waiting for approval.\n\nApprove or reject them under Settings → People.`);
+    await askForApproval(user);
     return sendHtml(res, 200, pages.confirmPage({ state: 'done', message: 'Your email address is confirmed. An administrator will approve your account, and you will get an email when you can sign in.' }));
   }
   await sendWelcome(user);
@@ -131,7 +133,7 @@ export async function handleSignup(req, res, url, ip) {
   const p = url.pathname;
   const get = req.method === 'GET' || req.method === 'HEAD';
   if (p === '/welcome' && get) {
-    sendHtml(res, 200, req.method === 'HEAD' ? '' : pages.landingPage({ signup: selfSignupOpen() }), { index: true });
+    sendHtml(res, 200, req.method === 'HEAD' ? '' : pages.landingPage({ signup: selfSignupOpen(), pictures: await pictureUrls(), base: appUrl() }), { index: true });
     return true;
   }
   if (p === '/signup' && get) { sendHtml(res, 200, pages.signupPage({ mode: signupMode() })); return true; }
@@ -143,27 +145,46 @@ export async function handleSignup(req, res, url, ip) {
 
 // ───────────────────────── Admin: approve people ─────────────────────────
 
+export const waitingUser = (u) => ({
+  id: `user-${u.id}`, kind: 'new_user', summary: `${u.display_name || u.username} (${u.username}) asked for an account`, reason: '',
+  status: 'pending', requested_by: u.username, requested_at: u.created_at,
+});
+
 api.post('/api/users/:id/approve', async (req) => {
-  const admin = await authenticateAdmin(req);
-  const { rows } = await query('UPDATE users SET pending_approval=false, updated_at=now() WHERE id=$1 AND pending_approval RETURNING *', [req.params.id]);
+  await approveUser(req.params.id, await authenticateAdmin(req), req.ip);
+  return { ok: true };
+});
+
+export async function approveUser(id, admin, ip) {
+  const { rows } = await query('UPDATE users SET pending_approval=false, updated_at=now() WHERE id::text=$1 AND pending_approval RETURNING *', [id]);
   if (!rows[0]) throw new HttpError(404, 'Nobody is waiting for approval with that id');
-  await audit(admin, 'auth.signup_approved', { target: rows[0].username, ip: req.ip });
+  await audit(admin, 'auth.signup_approved', { target: rows[0].username, ip });
+  await queueEvent('approval.decided', { ...waitingUser(rows[0]), status: 'applied', by: admin.username });
   if (rows[0].email_confirmed) {
     sendBranded({ to: rows[0].email || rows[0].username, subject: 'Your Mileage Tracker account is approved', heading: 'You are approved',
       paragraphs: ['An administrator approved your account. You can sign in now.'], button: { label: 'Sign in', url: `${appUrl()}/` },
       reason: 'You get it because you asked for an account on Mileage Tracker.' }).catch((e) => logError('job', e, { job: 'approval email' }));
     await sendWelcome(rows[0]);
   }
+}
+
+api.post('/api/users/:id/reject', async (req) => {
+  await rejectUser(req.params.id, await authenticateAdmin(req), req.ip);
   return { ok: true };
 });
 
-api.post('/api/users/:id/reject', async (req) => {
-  const admin = await authenticateAdmin(req);
-  const { rows } = await query('DELETE FROM users WHERE id=$1 AND pending_approval AND self_signup RETURNING username', [req.params.id]);
+export async function rejectUser(id, admin, ip) {
+  const { rows } = await query('DELETE FROM users WHERE id::text=$1 AND pending_approval AND self_signup RETURNING *', [id]);
   if (!rows[0]) throw new HttpError(404, 'Nobody is waiting for approval with that id');
-  await audit(admin, 'auth.signup_rejected', { target: rows[0].username, ip: req.ip });
-  return { ok: true };
-});
+  await audit(admin, 'auth.signup_rejected', { target: rows[0].username, ip });
+  await queueEvent('approval.decided', { ...waitingUser(rows[0]), status: 'rejected', by: admin.username });
+}
+
+/** Someone's account is ready but for an administrator's yes: tell the admins, here and in the Network Manager. */
+export async function askForApproval(user) {
+  await queueEvent('approval.waiting', waitingUser(user));
+  notifyAdmin('New sign-up waiting for approval (Mileage Tracker)', `${user.display_name || user.username} (${user.username}) is waiting for approval.\n\nApprove or reject them under Settings → Users.`);
+}
 
 // ───────────────────────── Email preferences ─────────────────────────
 

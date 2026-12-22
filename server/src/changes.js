@@ -4,6 +4,7 @@ import { feedback } from './knowledgebank.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { audit } from './audit.js';
+import { queueEvent } from './outbox.js';
 import { runBackup, getKeep, setKeep, pruneBackups, MAX_KEEP, exclusive, defaultTargets } from './backup.js';
 
 const MAX_PENDING = 20;
@@ -69,6 +70,44 @@ export const KINDS = {
       const { setFeature } = await import('./admin.js');
       const f = await setFeature(name, on, admin, ip);
       return `${f.title} is now ${f.on ? 'on' : 'off'}`;
+    },
+  },
+
+  set_maintenance: {
+    async prepare({ on, message }) {
+      const { maintenanceOn } = await import('./settings.js');
+      if (typeof on !== 'boolean') throw bad('on must be true or false');
+      const text = String(message ?? '').trim().slice(0, 300);
+      if (maintenanceOn() === on && !(on && text)) throw bad(`Maintenance mode is already ${on ? 'on' : 'off'}`);
+      return {
+        params: { on, message: text },
+        summary: on
+          ? `Turn maintenance mode on: everyone but admins is cut off from the server until it is turned off${text ? `. They see: "${text}"` : ''}`
+          : 'Turn maintenance mode off, so everyone can use the server again',
+      };
+    },
+    async apply({ on, message }, admin, ip) {
+      const { saveSettings } = await import('./settings.js');
+      await saveSettings({ MAINTENANCE_MODE: on ? 'true' : 'false', ...(on && message ? { MAINTENANCE_MESSAGE: message } : {}) }, admin.username);
+      await audit(admin, on ? 'maintenance.on' : 'maintenance.off', { ip });
+      return `Maintenance mode is ${on ? 'on' : 'off'}`;
+    },
+  },
+
+  run_job: {
+    async prepare({ job }) {
+      const { JOBS } = await import('./jobs.js');
+      const j = JOBS.find((x) => x.id === job);
+      if (!j) throw bad(`job must be one of ${JOBS.map((x) => x.id).join(', ')}`);
+      return { params: { job: j.id }, summary: `Run the job "${j.name}" now. ${j.describe}` };
+    },
+    async apply({ job }, admin, ip) {
+      const { findJob, runJob } = await import('./jobs.js');
+      const j = findJob(job);
+      const run = await runJob(j, `${admin.username} (asked for by Claude)`);
+      await audit(admin, 'job.run', { target: j.name, detail: { status: run.status, result: run.result }, ip });
+      if (run.status !== 'ok') throw new Error(run.result);
+      return run.result || 'Done';
     },
   },
 
@@ -142,7 +181,8 @@ export const KINDS = {
       return { params: { error_id: Number(rows[0].id) }, summary: `Mark error ${rows[0].id} as resolved: "${rows[0].message.slice(0, 160)}". It comes back if it happens again` };
     },
     async apply({ error_id: id }) {
-      await query('UPDATE error_log SET resolved_at=now() WHERE id=$1 AND resolved_at IS NULL', [id]);
+      const { rowCount } = await query('UPDATE error_log SET resolved_at=now() WHERE id=$1 AND resolved_at IS NULL', [id]);
+      if (rowCount) await queueEvent('error.resolved', { id: String(id) });
       return 'Marked resolved';
     },
   },
@@ -157,6 +197,7 @@ export async function requestChange(kind, input, reason, requestedBy) {
     `INSERT INTO change_requests (kind, params, summary, reason, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
     [kind, JSON.stringify(params), summary, String(reason ?? '').slice(0, 1000), requestedBy]);
   await audit({ username: requestedBy }, 'change.request', { target: summary });
+  await queueEvent('approval.waiting', { id: String(rows[0].id), kind: 'claude_change', change: kind, summary, reason: rows[0].reason });
   return rows[0];
 }
 
@@ -172,6 +213,7 @@ export async function decideChange(id, approve, admin, ip) {
   feedback(`Claude asked Mileage Tracker to: ${request.summary}${request.reason ? `. Its reason: ${request.reason}` : ''}`, approve, { topic: 'claude requests' });
   if (!approve) {
     await audit(admin, 'change.reject', { target: request.summary, ip });
+    await queueEvent('approval.decided', { id: String(request.id), kind: 'claude_change', summary: request.summary, status: 'rejected', by: admin.username });
     return { ...request };
   }
   let status = 'applied';
@@ -184,6 +226,7 @@ export async function decideChange(id, approve, admin, ip) {
   }
   await query('UPDATE change_requests SET status=$2, result=$3 WHERE id=$1', [request.id, status, result]);
   await audit(admin, 'change.approve', { target: request.summary, detail: { outcome: status, result }, ip });
+  await queueEvent('approval.decided', { id: String(request.id), kind: 'claude_change', summary: request.summary, status, result, by: admin.username });
   return { ...request, status, result };
 }
 

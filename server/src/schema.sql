@@ -358,6 +358,12 @@ CREATE TABLE IF NOT EXISTS support_messages (
   reply      TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- The picture someone chose to send with a problem report. Goes when their account does.
+CREATE TABLE IF NOT EXISTS support_screenshots (
+  message_id UUID PRIMARY KEY REFERENCES support_messages(id) ON DELETE CASCADE,
+  mime       TEXT NOT NULL,
+  data       BYTEA NOT NULL
+);
 CREATE INDEX IF NOT EXISTS support_messages_kind ON support_messages(kind, status, created_at);
 CREATE TABLE IF NOT EXISTS support_me_too (
   message_id UUID NOT NULL REFERENCES support_messages(id) ON DELETE CASCADE,
@@ -393,3 +399,62 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS self_signup BOOLEAN NOT NULL DEFAULT 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS welcomed_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_prefs JSONB NOT NULL DEFAULT '{}'::jsonb;   -- { reminder: true } for the monthly claim reminder
 ALTER TABLE users ADD COLUMN IF NOT EXISTS reminded_month TEXT;                               -- 'YYYY-MM' of the last reminder sent
+
+-- Claude's automatic checks for release checklist lines (the connector's save_check with steps, run again by run_checks).
+CREATE TABLE IF NOT EXISTS checklist_checks (
+  version   TEXT NOT NULL,
+  line_key  TEXT NOT NULL,
+  covers    TEXT NOT NULL,                       -- all | part
+  by_hand   TEXT NOT NULL DEFAULT '',            -- with 'part': what a person still has to try
+  steps     JSONB NOT NULL,
+  saved_by  TEXT NOT NULL DEFAULT '',
+  saved_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (version, line_key)
+);
+
+-- The Network Manager (HUB_INTEGRATION.md): events waiting to go to api.tavvi.app, kept 30 days after they are sent for
+-- GET /api/hub/changes. An event is only queued while the app has an app key.
+CREATE TABLE IF NOT EXISTS hub_outbox (
+  seq         BIGSERIAL PRIMARY KEY,
+  id          UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  type        TEXT NOT NULL,
+  data        JSONB NOT NULL DEFAULT '{}'::jsonb,
+  at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  next_try_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_error  TEXT NOT NULL DEFAULT '',
+  sent_at     TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS hub_outbox_waiting ON hub_outbox (next_try_at) WHERE sent_at IS NULL;
+ALTER TABLE suggestions ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal';     -- low | normal | high
+ALTER TABLE support_messages ADD COLUMN IF NOT EXISTS thread JSONB NOT NULL DEFAULT '[]'::jsonb;  -- replies: [{ from: 'team', text, at, by }]
+
+-- Statistics for the Network Manager are totals only. Who was active on a day is kept 40 days, to count each person once.
+CREATE TABLE IF NOT EXISTS active_days (
+  day     DATE NOT NULL,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (day, user_id)
+);
+CREATE TABLE IF NOT EXISTS usage_counts (
+  day   DATE NOT NULL,
+  name  TEXT NOT NULL,           -- signins, journeys_added, fuel_added, claims_archived
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, name)
+);
+
+-- Sign in with Tavvi.app. tavvi_blocked marks a block that came from Tavvi.app, so only that one is lifted from there.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_sub TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_profile_version BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS users_tavvi_sub ON users (tavvi_sub) WHERE tavvi_sub IS NOT NULL;
+CREATE TABLE IF NOT EXISTS tavvi_seen_tokens (
+  jti        TEXT PRIMARY KEY,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+-- One-time codes that hand a finished Tavvi.app sign-in to the app (or to the Claude connector's sign-in page).
+CREATE TABLE IF NOT EXISTS tavvi_handoffs (
+  code_hash  TEXT PRIMARY KEY,
+  user_id    UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose    TEXT NOT NULL,        -- app | connector
+  expires_at TIMESTAMPTZ NOT NULL
+);

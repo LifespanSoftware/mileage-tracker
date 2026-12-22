@@ -6,6 +6,7 @@ import { Field, Sheet, useToast } from '../ui.jsx';
 import { uuid } from '../util.js';
 import { TwoStepPanel } from '../TwoStep.jsx';
 import { DevicesPanel } from '../Devices.jsx';
+import { TavviPanel } from '../Tavvi.jsx';
 import { useFeature } from '../features.js';
 
 export function useSyncStatus() {
@@ -118,9 +119,9 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
   async function saveProfile(e) {
     e.preventDefault();
     try {
-      const { user: u } = await api('PUT', '/auth/me', { displayName });
+      const { user: u, tavvi } = await api('PUT', '/auth/me', { displayName });
       onUser(u);
-      toast('Details saved');
+      toast(tavvi?.sent ? `Details saved, here and in your Tavvi.app account${tavvi.apps?.length ? ` (${tavvi.apps.join(', ')} too)` : ''}` : 'Details saved');
     } catch (err) {
       toast(err instanceof OfflineError ? 'Connect to the internet to change your details' : err.message, 'error');
     }
@@ -185,8 +186,9 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
       </section>
 
       <VehiclesPanel />
+      <TavviPanel />
 
-      <section className="panel">
+      {user.hasPassword !== false && <section className="panel">
         <h2 className="panel-title">Password</h2>
         <form onSubmit={changePassword}>
           <Field label="Current password">{(id) => <input id={id} type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />}</Field>
@@ -195,9 +197,9 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
           </Field>
           <button type="submit" className="btn btn-quiet">Change password</button>
         </form>
-      </section>
+      </section>}
 
-      <TwoStepPanel user={user} onUser={onUser} />
+      {user.hasPassword !== false && <TwoStepPanel user={user} onUser={onUser} />}
       <DevicesPanel onUser={onUser} />
 
       {user.isAdmin && (

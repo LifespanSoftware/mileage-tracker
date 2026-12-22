@@ -228,6 +228,7 @@ main#main { max-width: 640px; margin: 0 auto; }
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 0; background: none; border: 0;
   border-top: 1px solid var(--rule); text-align: left; cursor: pointer; font-weight: 650;
 }
+.link-list a { padding-block: 6px; }
 .link-list button .muted { font-weight: 400; font-size: 0.88rem; }
 .backups { list-style: none; padding: 0; margin: 0; }
 .backups li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
@@ -352,7 +353,8 @@ main#main { max-width: 640px; margin: 0 auto; }
 .attention a { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; border-left: 4px solid var(--blue); background: var(--blue-soft); color: var(--ink); text-decoration: none; }
 .attention-error a { border-left-color: var(--red); background: var(--red-soft); }
 .attention-warn a { border-left-color: var(--kerb); background: color-mix(in srgb, var(--kerb) 16%, var(--surface)); }
-.attention-level { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.attention-level { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.attention-level, .attention .muted { color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
 .attention-clear { padding: 10px 12px; border-radius: 10px; background: var(--blue-soft); }
 .attention-clear::before { content: "✓ "; font-weight: 700; color: var(--blue); }
 .facts { display: grid; gap: 8px; }

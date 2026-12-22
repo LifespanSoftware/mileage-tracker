@@ -20,6 +20,8 @@ import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
 import { alertOut, unreadAlerts } from './alerts.js';
 import { updateStatus, requestUpdate } from './updates.js';
+import { queueEvent, outboxState } from './outbox.js';
+import { appKey } from './tavviapi.js';
 import { test as kbTest, configured as kbConfigured, lastTest as kbLast } from './knowledgebank.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -118,6 +120,11 @@ export async function needsAttention() {
 
   const kb = kbLast();
   if (kb && !kb.ok) add('warn', "The Knowledge Bank isn't answering", `${kb.error}. Check the address and hub key on Site settings, then Test.`, 'site-settings');
+
+  if (appKey()) {
+    const o = await outboxState();
+    if (o.waited_minutes >= 60) add('warn', "The Network Manager isn't getting this app's events", `${plural(o.waiting, 'event')} waiting, the oldest for ${plural(Math.floor(o.waited_minutes / 60), 'hour')}. ${o.last_error || ''} They are kept and tried again.`.trim(), 'site-settings');
+  }
 
   const order = { error: 0, warn: 1, info: 2 };
   return items.sort((x, y) => order[x.level] - order[y.level]);
@@ -325,6 +332,7 @@ for (const [action, resolve] of [['resolve', true], ['reopen', false]]) {
     const { rows } = await query(
       `UPDATE error_log SET resolved_at = ${resolve ? 'now()' : 'NULL'} WHERE id=$1 RETURNING *`, [Number(req.params.id) || 0]);
     if (!rows[0]) throw new HttpError(404, 'That error is no longer in the log');
+    await queueEvent(resolve ? 'error.resolved' : 'error.reopened', { id: String(rows[0].id), message: rows[0].message, by: me.username });
     await audit(me, resolve ? 'error.resolve' : 'error.reopen', { target: rows[0].message.slice(0, 200), ip: req.ip });
     return { error: errorOut(rows[0]) };
   });
@@ -362,6 +370,7 @@ export async function markLine({ version, line, result, note = '', checker, by }
   if (!found) throw new HttpError(404, `That line isn't in the "Try it" list for ${version}`);
   if (result === null) {
     await query('DELETE FROM checklist_marks WHERE version=$1 AND line_key=$2 AND checker=$3', [v.version, found.key, checker]);
+    if (checker === 'person') await queueEvent('checklist.marked', { line: found.key, version: v.version, text: found.text, result: null, by });
     return { version: v.version, key: found.key, text: found.text, result: null };
   }
   if (!['pass', 'fail'].includes(result)) throw new HttpError(400, 'result must be pass or fail');
@@ -369,6 +378,7 @@ export async function markLine({ version, line, result, note = '', checker, by }
     `INSERT INTO checklist_marks (version, line_key, checker, line, result, note, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (version, line_key, checker) DO UPDATE SET result=EXCLUDED.result, note=EXCLUDED.note, marked_by=EXCLUDED.marked_by, marked_at=now(), line=EXCLUDED.line`,
     [v.version, found.key, checker, found.text, result, String(note ?? '').trim().slice(0, 1000), by]);
+  if (checker === 'person') await queueEvent('checklist.marked', { line: found.key, version: v.version, text: found.text, result, by });
   return { version: v.version, key: found.key, text: found.text, result };
 }
 

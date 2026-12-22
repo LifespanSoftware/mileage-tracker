@@ -23,18 +23,10 @@ idea while reading the code.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-Still to do from the "Help, support and legal" table:
+1.2.14 built what was left of the "Help, support and legal", Tavvi.app and connector tables. Still open:
 
-- **Sign in with Tavvi.app Account**: OpenID Connect with PKCE, linking by verified email, the Local / Both / Tavvi.app-only setting, back-channel logout. Not started.
-- **Report a problem**: the optional screenshot, and sending it through the hub outbox (`problem.reported`); today it is stored and emailed to the alert address.
-- **Contact form, Suggest an idea, Announcements**: `message.new`, `idea.suggested` events and a shared announcement from the Network Manager need the hub API and outbox, which this app doesn't have yet.
-- **Delete my account**: `access.removed` for a Tavvi.app account comes with the sign-in above.
-- **Status page**: shown on tavvi.app/status once the bank's 5-minute check can read `/api/public/status`; email isn't checked.
-
-Still to do from the "Public sign-up and the public site" table (1.2.13 built each item; these are the parts that still stand between it and Y):
-
-- **Sign-up modes**: people joining through tavvi.app (comes with Sign in with Tavvi.app Account, above).
-- **Bot protection**: ALTCHA is on the sign-up and contact forms; "Forgot your password?" in the app doesn't have the widget yet. Needs trying live with the bank's hub key set.
+- **Try it with the real network**: set the app key (README, Tavvi.app), then the Try-it lines of 1.2.14. Everything was tested against a stand-in only.
+- **Removing someone at Tavvi.app too** when they delete their account here: waits for the bank's `DELETE /v1/account/grants/{sub}`.
 - **Email authentication**: publish SPF, DKIM and DMARC (`p=none`, then `p=quarantine`) for the sending domain; the app only checks them and alerts.
 - **Email preferences**: only one optional email exists (the monthly reminder); add its kind to `EMAIL_KINDS` in `server/src/emails.js` when another is added.
 

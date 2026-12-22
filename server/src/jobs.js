@@ -6,6 +6,7 @@ import { logError } from './errors.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { runBackup, backupSchedule, nextBackupAt, warnAboutBackupTime, exclusive, BACKUP_DIR } from './backup.js';
+import { netdb } from './networkdb.js';
 import { onSettingsChange, unreadableSecrets, keySource } from './settings.js';
 import { raiseAlert } from './alerts.js';
 import { updateStatus, checkForUpdate } from './updates.js';
@@ -37,7 +38,7 @@ async function healthCheck() {
       await raiseAlert({ key: 'disk', level: free < 256 * 1024 ** 2 ? 'error' : 'warn', title: 'Disk nearly full', detail: `${gb(free)} free of ${gb(total)} where backups are kept.`, page: 'status' });
     }
   } catch { /* no disk figures on this system */ }
-  if (backupSchedule() !== 'off') {
+  if (backupSchedule() !== 'off' && !netdb.onNetwork()) {
     const { rows: [b] } = await query("SELECT max(created_at) AS last FROM backups WHERE status='ok'");
     if (!b.last || Date.now() - new Date(b.last) > 36 * HOUR) {
       found.push('backup overdue');

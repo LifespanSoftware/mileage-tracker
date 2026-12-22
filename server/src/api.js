@@ -19,8 +19,9 @@ import {
 } from './auth.js';
 import {
   runBackup, restoreBackup, fetchBackupFile, defaultTargets, s3Configured, BACKUP_DIR, backupSchedule,
-  getKeep, setKeep, pruneBackups, MAX_KEEP, deleteBackupFile, exclusive, TARGETS, smbConfigured,
+  getKeep, setKeep, pruneBackups, MAX_KEEP, deleteBackupFile, exclusive, TARGETS, smbConfigured, NETWORK_RESTORE,
 } from './backup.js';
+import { netdb } from './networkdb.js';
 
 export const api = createRouter();
 
@@ -884,7 +885,7 @@ api.get('/api/backups', async (req) => {
   return {
     config: {
       defaultTargets: defaultTargets(), s3: s3Configured(), smb: smbConfigured(), localDir: BACKUP_DIR,
-      schedule: backupSchedule(), keep: await getKeep(), maxKeep: MAX_KEEP,
+      schedule: backupSchedule(), keep: await getKeep(), maxKeep: MAX_KEEP, network: netdb.onNetwork(),
     },
     backups: rows.map((b) => ({
       id: b.id, filename: b.filename, target: b.target, location: b.location,
@@ -943,7 +944,7 @@ api.delete('/api/backups/:id', async (req) => {
   if (!b) throw new HttpError(404, 'Backup not found');
   return exclusive(async () => {
     let fileError = null;
-    if (b.status === 'ok') {
+    if (b.status === 'ok' && b.target !== 'network') {
       try { await deleteBackupFile(b); } catch (e) { fileError = e.message; }
     }
     await query('DELETE FROM backups WHERE id=$1', [b.id]);
@@ -957,6 +958,7 @@ api.delete('/api/backups/:id', async (req) => {
 api.post('/api/backups/:id/restore', async (req) => {
   const me = await authenticateAdmin(req);
   if (req.body.confirm !== 'RESTORE') throw new HttpError(400, 'Type RESTORE to confirm');
+  if (netdb.onNetwork()) throw new HttpError(409, NETWORK_RESTORE);
   const b = await findBackup(req.params.id);
   return exclusive(async () => {
     // Safety net: snapshot the current data first so a restore can itself be undone.

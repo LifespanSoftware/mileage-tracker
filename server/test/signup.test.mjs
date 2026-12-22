@@ -86,6 +86,8 @@ const db = new pg.Client({ connectionString: process.env.DATABASE_URL }); await 
 const samRow = (await db.query("SELECT id FROM users WHERE username='sam@example.com'")).rows[0];
 await db.query("INSERT INTO trips (id, user_id, trip_date, miles, client_updated_at) VALUES (gen_random_uuid(), $1, '2026-11-10', 12, now())", [samRow.id]);
 process.env.SMTP_HOST = '127.0.0.1'; process.env.APP_URL = B;
+const { useDatabase } = await import('../src/db.js');
+useDatabase({ url: process.env.DATABASE_URL });
 const { sendReminders } = await import('../src/signup.js');
 ok(/1 reminder/.test(await sendReminders(new Date('2026-12-02T09:00:00Z'))), 'the monthly reminder goes to someone who switched it on and logged journeys');
 const rem = await mail.next();

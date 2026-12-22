@@ -37,13 +37,17 @@ export async function withServer({ db, port, env = {}, clientDir = path.join(her
   const dbUrl = new URL(adminUrl);
   dbUrl.pathname = `/${db}`;
   const backups = fs.mkdtempSync(path.join(os.tmpdir(), 'mileage-test-'));
-  const server = spawn(process.execPath, [path.join(here, '..', 'src', 'index.js')], {
+  const start = () => spawn(process.execPath, [path.join(here, '..', 'src', 'index.js')], {
     stdio: ['ignore', 'ignore', 'inherit'],
     env: {
       ...process.env, ADMIN_USERNAME: '', UPDATE_CHECK_URL: 'off', EMAIL_AUTH_CHECK: 'off', ...env, DATABASE_URL: dbUrl.href, PORT: String(port),
       JWT_SECRET: 'test-secret-test-secret-test-secret-test', BACKUP_DIR: backups, BACKUP_TIME: 'off', CLIENT_DIR: clientDir,
     },
   });
+  let server = start();
+  // The app asks to be started again by stopping with 75 (after moving to another database), as Docker does for it.
+  const again = (code) => { if (code === 75) { server = start(); server.on('exit', again); } };
+  server.on('exit', again);
   try {
     const base = `http://127.0.0.1:${port}`;
     await waitForHealth(base, server);

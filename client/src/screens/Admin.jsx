@@ -306,7 +306,7 @@ export function ActivityScreen({ back }) {
 
 const size = (b) => (b === null ? '' : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const targetName = { local: 'Server folder', s3: 'S3 bucket', smb: 'SMB share' };
+const targetName = { local: 'Server folder', s3: 'S3 bucket', smb: 'SMB share', network: 'Network Manager' };
 
 export function BackupsScreen({ back }) {
   const { data, error, reload } = useLoad('/backups');
@@ -332,7 +332,7 @@ export function BackupsScreen({ back }) {
   const keepValid = /^\d+$/.test(keep) && Number(keep) >= 1 && Number(keep) <= (data?.config.maxKeep || 365);
 
   async function remove(b) {
-    const what = b.status === 'ok'
+    const what = b.status === 'ok' && b.target !== 'network'
       ? `Delete the backup from ${when(b.createdAt)} (${targetName[b.target] || b.target})? The file is deleted too and can't be brought back.`
       : 'Remove this entry from the history?';
     if (!confirm(what)) return;
@@ -340,7 +340,7 @@ export function BackupsScreen({ back }) {
     try {
       const res = await api('DELETE', `/backups/${b.id}`);
       if (res.fileError) toast(`Removed from the history, but the file couldn't be deleted: ${res.fileError}`, 'error');
-      else toast(b.status === 'ok' ? 'Backup deleted' : 'Entry removed');
+      else toast(res.fileDeleted ? 'Backup deleted' : 'Entry removed');
       reload();
     } catch (e) { toast(errText(e), 'error'); } finally { setBusy(false); }
   }
@@ -378,27 +378,33 @@ export function BackupsScreen({ back }) {
       {error && <p className="notice notice-warn">{error}</p>}
       {cfg && (
         <section className="panel">
-          <p>
-            Automatic backups: <strong>{cfg.schedule}</strong>, to {cfg.defaultTargets.map((t) => targetName[t]).join(' and ')}.
-          </p>
-          <p className="muted small">Server folder: {cfg.localDir}. S3: {cfg.s3 ? 'set up' : 'not set up'}. SMB share: {cfg.smb ? 'set up' : 'not set up'}. Change these on <a href="#site-settings">Site settings</a>.</p>
+          {cfg.network ? (
+            <p>Mileage Tracker runs on the network database, so the Network Manager backs it up every night. To restore a backup, open Network Manager, Database, Backups. The ones below from before the move are from its own database.</p>
+          ) : (
+            <>
+              <p>
+                Automatic backups: <strong>{cfg.schedule}</strong>, to {cfg.defaultTargets.map((t) => targetName[t]).join(' and ')}.
+              </p>
+              <p className="muted small">Server folder: {cfg.localDir}. S3: {cfg.s3 ? 'set up' : 'not set up'}. SMB share: {cfg.smb ? 'set up' : 'not set up'}. Change these on <a href="#site-settings">Site settings</a>.</p>
+            </>
+          )}
           <div className="btn-row wrap">
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => backupNow(cfg.defaultTargets)}>
               {busy ? 'Working…' : 'Back up now'}
             </button>
-            {everywhere.length > cfg.defaultTargets.length && (
+            {!cfg.network && everywhere.length > cfg.defaultTargets.length && (
               <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => backupNow(everywhere)}>
                 {everywhere.length === 2 ? 'Back up to both' : 'Back up everywhere'}
               </button>
             )}
           </div>
-          <form className="mt" onSubmit={saveKeep} noValidate>
+          {!cfg.network && <form className="mt" onSubmit={saveKeep} noValidate>
             <Field label="Backups to keep" hint={`In each place. When there are more, the oldest are deleted. 1 to ${cfg.maxKeep}.`}
               error={keep !== '' && !keepValid ? `Enter a whole number from 1 to ${cfg.maxKeep}` : null}>
               {(id) => <input id={id} inputMode="numeric" autoComplete="off" value={keep} onChange={(e) => setKeep(e.target.value.trim())} />}
             </Field>
             <button type="submit" className="btn btn-quiet" disabled={busy || !keepValid || Number(keep) === cfg.keep}>Save</button>
-          </form>
+          </form>}
         </section>
       )}
       {data && (
@@ -417,11 +423,11 @@ export function BackupsScreen({ back }) {
                   {b.status === 'failed' && <p className="warn-text small">{b.error}</p>}
                 </div>
                 <div className="b-actions">
-                  {b.status === 'ok' && (
+                  {b.status === 'ok' && b.target !== 'network' && (
                     <>
                       <button type="button" className="btn btn-quiet btn-small"
                         onClick={() => downloadWithAuth(`/backups/${b.id}/download`, b.filename).catch((e) => toast(errText(e), 'error'))}>Download</button>
-                      <button type="button" className="btn btn-danger-quiet btn-small" onClick={() => setRestoring(b)}>Restore</button>
+                      {!cfg.network && <button type="button" className="btn btn-danger-quiet btn-small" onClick={() => setRestoring(b)}>Restore</button>}
                     </>
                   )}
                   <button type="button" className="btn btn-danger-quiet btn-small" disabled={busy} onClick={() => remove(b)}>Delete</button>

@@ -49,8 +49,6 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      KNOWLEDGE_BANK_URL: ${KNOWLEDGE_BANK_URL:-}
-      KNOWLEDGE_BANK_KEY: ${KNOWLEDGE_BANK_KEY:-}
       TAVVI_APP_KEY: ${TAVVI_APP_KEY:-}
       SIGN_IN_MODE: ${SIGN_IN_MODE:-}
       TZ: ${TZ:-Europe/London}

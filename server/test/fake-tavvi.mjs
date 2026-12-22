@@ -9,7 +9,7 @@ const nowS = () => Math.floor(Date.now() / 1000);
 export async function fakeTavvi({ port, key, clientId = 'mileage', app }) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const url = `http://127.0.0.1:${port}`;
-  const t = { url, person: null, codes: new Map(), events: [], batches: 0, seen: [], down: false, pictures: false, media: 0, dropIds: false };
+  const t = { url, person: null, codes: new Map(), events: [], batches: 0, seen: [], down: false, pictures: false, media: 0, dropIds: false, database: null, backups: [] };
   const jwt = (payload, typ = 'JWT') => {
     const head = `${b64u({ alg: 'RS256', kid: 'k1', typ })}.${b64u(payload)}`;
     return `${head}.${crypto.sign('sha256', Buffer.from(head), privateKey).toString('base64url')}`;
@@ -51,6 +51,11 @@ export async function fakeTavvi({ port, key, clientId = 'mileage', app }) {
     if (t.down) return json(503, { error: 'The bank is stopped.' });
     if (u.pathname.startsWith('/v1') && !bearer) return json(401, { error: 'Unknown app key.' });
     if (u.pathname === '/v1') return json(200, { app: clientId, name: 'Mileage Tracker', features: { signin: true, ai: true, memory: true, hub: true, pictures: t.pictures } });
+    if (u.pathname === '/v1/database') return t.database ? json(200, t.database) : json(403, { error: 'Network database is off for this app (Network Manager, Apps).' });
+    if (u.pathname === '/v1/database/backup' && req.method === 'POST') {
+      t.backups.push(JSON.parse(raw).reason);
+      return json(200, { ok: true, file: `mileage-${t.backups.length}.dump.enc`, size: 4096 });
+    }
     if (u.pathname === '/v1/hub/events') {
       const { events } = JSON.parse(raw);
       t.batches++;

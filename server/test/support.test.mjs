@@ -1,5 +1,6 @@
-// Help, support and legal for users, against a running server (fresh database, ADMIN_PASSWORD=adminpass123, HUB_API_KEY=hubkey-test):
+// Help, support and legal for users, against a running server (fresh database, ADMIN_PASSWORD=adminpass123):
 //   BASE=http://localhost:3000 node server/test/support.test.mjs
+import crypto from 'node:crypto';
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret-test';
 const { formStamp } = await import('../src/botcheck.js');
 const B = process.env.BASE || 'http://localhost:3000';
@@ -87,9 +88,15 @@ ok((await call('GET', '/api/announcements')).j.announcements.length === 0, 'an a
 
 // Legal copy pushed by the Network Manager.
 const doc = (kind, version, effective, important) => ({ kind, version, effective, important, html: `<p>Policy ${version}</p><script>x()</script>` });
-ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] })).s === 401, 'legal needs the hub key');
-ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] }, 'wrong')).s === 401, 'a wrong key is refused');
-const hub = (b) => call('PUT', '/api/hub/legal', b, 'hubkey-test');
+ok((await call('PUT', '/api/hub/legal', { documents: [] })).s === 503, 'without the app key the hub is closed');
+await call('PUT', '/api/admin/settings', { values: { TAVVI_APP_KEY: 'hubkey-test' } }, admin);
+ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] })).s === 401, 'legal needs a signed call');
+ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] }, 'hubkey-test')).s === 401, 'the key itself, unsigned, is refused');
+const hub = (b) => {
+  const at = Math.floor(Date.now() / 1000);
+  const v1 = crypto.createHmac('sha256', 'hubkey-test').update(`${at}.PUT./api/hub/legal.${JSON.stringify(b)}`).digest('hex');
+  return call('PUT', '/api/hub/legal', b, null, { 'x-tavvi-signature': `t=${at},v1=${v1}`, 'x-hub-actor': '{"sub":"owner","name":"Owner"}' });
+};
 ok((await hub({ documents: [{ kind: 'nope' }] })).s === 400, 'a bad document is refused');
 r = await hub({ documents: [doc('privacy', '2026.01', '2026-01-01', false), doc('privacy', '2099.01', '2099-01-01', true), doc('terms', '2026.12', new Date().toISOString().slice(0, 10), true)] });
 ok(r.s === 200 && r.j.saved === 3, 'the app saves the published copy');

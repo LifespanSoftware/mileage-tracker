@@ -1,6 +1,6 @@
-// Tests for the Knowledge Bank hub: the Test button, reading a receipt with Claude through the hub key, and
+// Tests for the Knowledge Bank through api.tavvi.app: the Test, reading a receipt with Claude through the app key, and
 // the feedback the bank gets when an admin approves or turns down what Claude asked for. A stand-in bank
-// listens on KB_PORT; the server is started with KNOWLEDGE_BANK_URL pointing at it.
+// listens on KB_PORT; the server is started with TAVVI_API_URL pointing at it.
 import http from 'node:http';
 import pg from 'pg';
 
@@ -30,12 +30,12 @@ const bank = http.createServer((req, res) => {
     if ((req.headers['x-api-key'] || '').replace(/^Bearer /, '') !== 'kb_mileage_test' && !String(req.headers.authorization || '').endsWith('kb_mileage_test')) {
       res.statusCode = 401; res.end('{}'); return;
     }
-    if (req.url === '/api/hub') { res.end(JSON.stringify({ app: { name: 'mileage-tracker' }, providers: [{ id: 'anthropic', name: 'Anthropic', ready: true }], policy: { enabled: true } })); return; }
-    if (req.url === '/anthropic/v1/messages') {
+    if (req.url === '/v1') { res.end(JSON.stringify({ app: 'mileage', name: 'Mileage Tracker', features: { ai: true, memory: true, hub: true } })); return; }
+    if (req.url === '/v1/ai/anthropic/v1/messages') {
       res.end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: json.model, stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(reply) }], usage: { input_tokens: 10, output_tokens: 10 } }));
       return;
     }
-    if (req.url === '/api/remember' || req.url === '/api/feedback') { res.end('{"ok":true}'); return; }
+    if (req.url === '/v1/memory/remember' || req.url === '/v1/memory/feedback') { res.end('{"ok":true}'); return; }
     res.statusCode = 404; res.end('{}');
   });
 });
@@ -49,10 +49,10 @@ const erin = (await call('POST', '/api/auth/login', { username: 'erin', password
 // ── Test button ──
 ok((await call('POST', '/api/admin/settings/test-knowledge-bank', null, erin)).s === 403, 'only admins test the Knowledge Bank');
 let r = await call('GET', '/api/admin/settings', null, admin);
-ok(r.j.knowledgeBank.configured === true && r.j.fields.find((f) => f.name === 'KNOWLEDGE_BANK_KEY').secret, 'set from the environment, the hub key is a secret');
+ok(r.j.knowledgeBank.configured === true && r.j.fields.find((f) => f.name === 'TAVVI_APP_KEY').secret, 'set from the environment, the app key is a secret');
 r = await call('POST', '/api/admin/settings/test-knowledge-bank', null, admin);
-ok(r.s === 200 && r.j.ok && r.j.anthropic === true && r.j.app.name === 'mileage-tracker', 'Test reaches the bank with the hub key and sees Claude is available');
-ok(seen.some((x) => x.path === '/api/hub' && x.key === 'kb_mileage_test'), 'the hub key is sent as x-api-key');
+ok(r.s === 200 && r.j.ok && r.j.anthropic === true && r.j.app.name === 'Mileage Tracker', 'Test reaches the bank with the app key and sees Claude is available');
+ok(seen.some((x) => x.path === '/v1' && x.key === 'Bearer kb_mileage_test'), 'the app key is sent as a bearer key');
 ok(!JSON.stringify(r.j).includes('kb_mileage_test'), 'the key never comes back');
 
 // ── Reading a receipt with AI ──
@@ -61,9 +61,9 @@ ok(r.j.features.receiptAi === true, 'the app is told receipts can be read with A
 const photo = Buffer.from('ffd8ffe000104a464946', 'hex');
 r = await call('POST', '/api/receipts/read-ai', photo, erin, 'image/jpeg');
 ok(r.s === 200 && r.j.fields.date === '2026-11-04' && r.j.fields.amount === '60.71' && r.j.fields.litres === '40.50' && r.j.fields.description === 'SHELL CARDIFF ROAD', 'Read it with AI returns the fields');
-const sent = seen.find((x) => x.path === '/anthropic/v1/messages');
+const sent = seen.find((x) => x.path === '/v1/ai/anthropic/v1/messages');
 ok(sent && sent.body.model === 'claude-opus-5-5' && sent.body.messages[0].content[0].type === 'image'
-  && sent.body.messages[0].content[0].source.data === photo.toString('base64') && /kb_mileage_test/.test(sent.key), 'the photo goes to Claude through the hub, with the hub key');
+  && sent.body.messages[0].content[0].source.data === photo.toString('base64') && /kb_mileage_test/.test(sent.key), 'the photo goes to Claude through the hub, with the app key');
 reply = { date: '2099-01-01', amount: 'lots', litres: '', pricePerLitre: '', retailer: '' };
 r = await call('POST', '/api/receipts/read-ai', photo, erin, 'image/jpeg');
 ok(r.s === 200 && r.j.fields.date === '' && r.j.fields.amount === '', 'a future date or a word for the amount is left blank');
@@ -78,16 +78,16 @@ await call('PUT', '/api/admin/settings', { values: { FLAG_RECEIPT_AI: null } }, 
 let { rows: [cr] } = await db.query("INSERT INTO change_requests (kind, params, summary, reason) VALUES ('run_backup', '{}', 'Run a backup now', 'none for a week') RETURNING id");
 r = await call('POST', `/api/connector/requests/${cr.id}/reject`, null, admin);
 ok(r.s === 200, 'reject a request');
-ok(await until(() => seen.some((x) => x.path === '/api/feedback' && x.body.approved === false && /Run a backup now/.test(x.body.content))), 'turning it down tells the bank (approved: false)');
+ok(await until(() => seen.some((x) => x.path === '/v1/memory/feedback' && x.body.approved === false && /Run a backup now/.test(x.body.content))), 'turning it down tells the bank (approved: false)');
 ({ rows: [cr] } = await db.query("INSERT INTO suggestions (title, detail) VALUES ('Warn before the disk fills', 'detail') RETURNING id"));
 await call('POST', `/api/connector/suggestions/${cr.id}/added`, null, admin);
-ok(await until(() => seen.some((x) => x.path === '/api/feedback' && x.body.approved === true && /Warn before the disk fills/.test(x.body.content))), 'keeping a suggestion tells the bank (approved: true)');
+ok(await until(() => seen.some((x) => x.path === '/v1/memory/feedback' && x.body.approved === true && /Warn before the disk fills/.test(x.body.content))), 'keeping a suggestion tells the bank (approved: true)');
 
 // ── The bank going away ──
 bank.close();
 await new Promise((res) => setTimeout(res, 100));
 r = await call('POST', '/api/admin/settings/test-knowledge-bank', null, admin);
-ok(r.s === 400 && /Couldn't reach the Knowledge Bank/.test(r.j.error), 'a bank that is down says so');
+ok(r.s === 400 && /Couldn't reach http/.test(r.j.error), 'a bank that is down says so');
 r = await call('GET', '/api/admin/attention', null, admin);
 ok(r.j.items.some((i) => i.title === "The Knowledge Bank isn't answering"), 'and Needs attention shows it');
 ({ rows: [cr] } = await db.query("INSERT INTO change_requests (kind, params, summary) VALUES ('run_backup', '{}', 'Run a backup') RETURNING id"));

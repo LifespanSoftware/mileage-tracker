@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { queueEvent } from './outbox.js';
 import { query, migrate } from './db.js';
+import { netdb } from './networkdb.js';
 import { HttpError } from './http.js';
 import { logError } from './errors.js';
 import { setting } from './settings.js';
@@ -263,7 +264,24 @@ const announce = (results) => {
   });
 };
 
+export const NETWORK_RESTORE = 'The app runs on the network database: restore it on Network Manager, Database, Backups.';
+
+/** On the network database the Network Manager keeps the backups: ask it for one, and note it in the history here. */
+async function networkBackup(createdBy) {
+  const row = { filename: 'network-database', target: 'network', location: 'Network Manager, Database, Backups', createdBy };
+  try {
+    const { file, size } = await netdb.bankBackup(createdBy);
+    Object.assign(row, { filename: file, size, status: 'ok' });
+  } catch (e) {
+    Object.assign(row, { status: 'failed', error: e.message });
+  }
+  await record(row);
+  await announce([row]);
+  return [row];
+}
+
 export async function runBackup({ targets = defaultTargets(), createdBy = 'schedule', prune = true } = {}) {
+  if (netdb.onNetwork()) return networkBackup(createdBy);
   // Millisecond timestamp plus a random suffix: names sort chronologically and can never collide.
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23);
   const filename = `mileage-${stamp}-${crypto.randomBytes(3).toString('hex')}.dump`;
@@ -328,6 +346,7 @@ export async function runBackup({ targets = defaultTargets(), createdBy = 'sched
 
 /** Make a backup available as a local file (downloading it from S3 if needed). */
 export async function fetchBackupFile(b) {
+  if (b.target === 'network') throw new HttpError(409, 'The Network Manager keeps that backup: see Network Manager, Database, Backups.');
   if (b.target === 'local') {
     // Only ever read from inside the backup folder.
     const p = path.resolve(b.location);
@@ -372,6 +391,7 @@ export async function fetchBackupFile(b) {
  * deleted (e.g. the S3 bucket has since changed); a file that is already gone counts as deleted.
  */
 export async function deleteBackupFile(b) {
+  if (b.target === 'network') throw new Error('the Network Manager keeps it, and deletes old ones itself');
   if (b.target === 'local') {
     const p = path.resolve(b.location);
     if (!p.startsWith(BACKUP_DIR + path.sep)) throw new Error('The file is outside the current backup folder');
@@ -394,6 +414,7 @@ const KEPT_TABLES = ['job_runs', 'checklist_marks', 'site_settings', 'sessions',
 
 /** Replace the database contents with a backup, then tell devices to re-download. */
 export async function restoreBackup(b) {
+  if (netdb.onNetwork()) throw new HttpError(409, NETWORK_RESTORE);
   const file = await fetchBackupFile(b);
   // The backup log lives in the same database; keep today's log rather than the restored (older) one.
   const { rows: log } = await query('SELECT * FROM backups ORDER BY id');
@@ -441,12 +462,14 @@ export async function restoreBackup(b) {
 
 // ── Schedule: BACKUP_TIME=HH:MM (server local time, TZ env) runs daily. Empty or "off" disables. ──
 export function backupSchedule() {
+  if (netdb.onNetwork()) return 'nightly, by the Network Manager';
   const t = (setting('BACKUP_TIME') ?? '02:00').trim();
   return /^([01]?\d|2[0-3]):[0-5]\d$/.test(t) ? `daily at ${t}` : 'off';
 }
 
 /** When the next scheduled backup is due after `now`, or null when scheduled backups are off. */
 export function nextBackupAt(now = new Date()) {
+  if (netdb.onNetwork()) return null;
   const t = (setting('BACKUP_TIME') ?? '02:00').trim();
   if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(t)) return null;
   const [h, mi] = t.split(':').map(Number);
@@ -456,6 +479,7 @@ export function nextBackupAt(now = new Date()) {
   return next;
 }
 export function warnAboutBackupTime() {
+  if (netdb.onNetwork()) return;
   const t = (setting('BACKUP_TIME') ?? '02:00').trim();
   if (t && t !== 'off' && !nextBackupAt()) console.warn(`BACKUP_TIME "${t}" is not HH:MM; scheduled backups are off.`);
 }

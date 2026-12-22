@@ -82,7 +82,6 @@ All settings are read from `.env` (see `.env.example` for the full list with def
 | `BACKUP_TARGET` | no | `local` | `local`, `s3`, `smb`, or several separated by commas (`both` means `local,s3`) |
 | `BACKUP_TIME` | no | `02:00` | Daily backup time, or `off` |
 | `BACKUP_KEEP` | no | `30` | Backups kept per location, until an admin sets the number in Settings → Backups |
-| `KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY` | no | — | The owner's Knowledge Bank and this app's hub key from it. Turns on feedback, `remember` and "Read it with AI" (see [Knowledge Bank](#knowledge-bank)). Can be set in Site settings instead |
 | `TAVVI_APP_KEY`, `SIGN_IN_MODE`, `TAVVI_ADMIN_TWO_STEP`, `TAVVI_CLIENT_ID`, `TAVVI_API_URL` | no | sign-in `local`, client `mileage`, `https://api.tavvi.app` | This app's key from the Network Manager and how people sign in (`local`, `both`, `tavvi`). See [Tavvi.app](#tavviapp). Can be set in Site settings instead |
 | `S3_BUCKET`, `S3_PREFIX`, `S3_REGION`, `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_SSE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | only if using S3 | — | S3 (or S3-compatible) backup storage |
 
@@ -187,21 +186,31 @@ One key joins the app to its owner's Tavvi.app network. In the Network Manager o
 - **The hub.** The Network Manager calls `/api/hub` with a signature made from the same key, and the app sends it events every minute (Scheduled jobs → Send events to the Network Manager). Nothing is sent or answered without a key.
 - **What never leaves:** journeys, fuel, receipts, reports and problem-report screenshots.
 
+## Network database
+
+By default the app keeps its data in the PostgreSQL database beside it. With the Tavvi.app key set and **Network database** switched on for the app in Network Manager → Apps, Site settings → Network database can move it to a database of its own on the network's server:
+
+1. **Copy the data** takes a backup, then copies every table and counts the rows on both sides. Nothing changes for anyone, and it can be repeated.
+2. **Use the network database** copies once more with the app's tables locked, so nothing written meanwhile is lost, and restarts the app there (about a minute). Everyone stays signed in.
+3. For 30 days, **Use its own database again** copies everything back, including what was done since, and restarts.
+
+While the app runs there, the Network Manager backs it up every night, Back up now asks it for a backup, and so does the updater before each new version. Restore a backup on Network Manager → Database → Backups. Versions from before 1.2.14 can't be gone back to until the app is on its own database again: they would start on the old data. Keep `DATABASE_URL` and the `db` service: the app's own database remembers which one is in use, and is the way back.
+
 ## Knowledge Bank
 
-The app can join the owner's Knowledge Bank, the shared memory and AI hub used by the other Lifespan apps. With a [Tavvi.app](#tavviapp) key set this works by itself. Otherwise, set its address and this app's hub key in Settings → Site settings → Knowledge Bank (or `KNOWLEDGE_BANK_URL` and `KNOWLEDGE_BANK_KEY`) and press **Test the Knowledge Bank**: it says which app the key belongs to and whether Claude is available through the hub.
+The owner's Knowledge Bank is the shared memory and AI hub used by the other Lifespan apps. With a [Tavvi.app](#tavviapp) key set, and Memory and AI switched on for the app in the Network Manager, this works by itself; there is nothing else to enter.
 
 - **Feedback.** When an admin approves or rejects something Claude asked for, or marks one of Claude's suggestions as added, the bank is told, so Claude learns what the owner wants.
 - **Remember.** The connector's `remember` tool (needs "Let Claude suggest and request changes") keeps a lasting preference, fact or lesson in the bank.
-- **Read it with AI.** When the bank has Claude ready and the "Read receipts with AI" feature is on, the receipt review sheet has a **Read it with AI** button. Only then does the photo leave the phone: the server sends it through the hub to Claude, which reads the date, amount, litres and retailer. What it reads replaces the scanner's and is marked "Read by AI"; a field it couldn't read keeps the scanner's. The app holds no AI key of its own: the hub key is all it needs, and the bank decides which apps may use AI and how much.
+- **Read it with AI.** When the bank has Claude ready and the "Read receipts with AI" feature is on, the receipt review sheet has a **Read it with AI** button. Only then does the photo leave the phone: the server sends it through the hub to Claude, which reads the date, amount, litres and retailer. What it reads replaces the scanner's and is marked "Read by AI"; a field it couldn't read keeps the scanner's. The app holds no AI key of its own, and the bank decides which apps may use AI and how much.
 
-Nothing is sent if the address and key aren't set. If the bank stops answering, Needs attention says so and everything else carries on.
+Nothing is sent without the app key. If the bank stops answering, Needs attention says so and everything else carries on.
 
 ## Public sign-up
 
 By default accounts are made by an admin or an invite. Site settings → Sign-up (`SIGNUP_MODE`) can open it: **closed**, **invite** (default), **approval** (anyone can ask; an admin approves under Settings → Users) or **open**. Sign-up needs email set up, because new people confirm their email address with a link before they can sign in (`/signup`, `/confirm`). Public pages with no sign-in: `/welcome` (the landing page, the only page open to search engines), `/signup`, `/help`, `/privacy`, `/terms`, `/cookies`, `/accessibility`, `/status`, each with the same footer. Any other unknown address answers 404.
 
-The sign-up and contact forms are protected by the Knowledge Bank's ALTCHA once the bank is set up (the answer is checked with its hub key), plus a hidden field, a minimum fill time and a limit per address. Every email uses one branded template with a plain-text part. Optional emails (the monthly claim reminder) can be switched off under Settings → Help and your data, or with the one-click link in the email. Site settings → Email → "Check SPF, DKIM and DMARC" shows which DNS records are missing for the From address.
+The sign-up and contact forms are protected by the Knowledge Bank's ALTCHA once the Tavvi.app key is set (the answer is checked with it), plus a hidden field, a minimum fill time and a limit per address. Every email uses one branded template with a plain-text part. Optional emails (the monthly claim reminder) can be switched off under Settings → Help and your data, or with the one-click link in the email. Site settings → Email → "Check SPF, DKIM and DMARC" shows which DNS records are missing for the From address.
 
 ## Admin tasks
 

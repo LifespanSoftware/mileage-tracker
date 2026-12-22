@@ -72,6 +72,44 @@ export const KINDS = {
     },
   },
 
+  set_maintenance: {
+    async prepare({ on, message }) {
+      const { maintenanceOn } = await import('./settings.js');
+      if (typeof on !== 'boolean') throw bad('on must be true or false');
+      const text = String(message ?? '').trim().slice(0, 300);
+      if (maintenanceOn() === on && !(on && text)) throw bad(`Maintenance mode is already ${on ? 'on' : 'off'}`);
+      return {
+        params: { on, message: text },
+        summary: on
+          ? `Turn maintenance mode on: everyone but admins is cut off from the server until it is turned off${text ? `. They see: "${text}"` : ''}`
+          : 'Turn maintenance mode off, so everyone can use the server again',
+      };
+    },
+    async apply({ on, message }, admin, ip) {
+      const { saveSettings } = await import('./settings.js');
+      await saveSettings({ MAINTENANCE_MODE: on ? 'true' : 'false', ...(on && message ? { MAINTENANCE_MESSAGE: message } : {}) }, admin.username);
+      await audit(admin, on ? 'maintenance.on' : 'maintenance.off', { ip });
+      return `Maintenance mode is ${on ? 'on' : 'off'}`;
+    },
+  },
+
+  run_job: {
+    async prepare({ job }) {
+      const { JOBS } = await import('./jobs.js');
+      const j = JOBS.find((x) => x.id === job);
+      if (!j) throw bad(`job must be one of ${JOBS.map((x) => x.id).join(', ')}`);
+      return { params: { job: j.id }, summary: `Run the job "${j.name}" now. ${j.describe}` };
+    },
+    async apply({ job }, admin, ip) {
+      const { findJob, runJob } = await import('./jobs.js');
+      const j = findJob(job);
+      const run = await runJob(j, `${admin.username} (asked for by Claude)`);
+      await audit(admin, 'job.run', { target: j.name, detail: { status: run.status, result: run.result }, ip });
+      if (run.status !== 'ok') throw new Error(run.result);
+      return run.result || 'Done';
+    },
+  },
+
   run_backup: {
     async prepare() {
       return { params: {}, summary: `Run a backup now (to ${defaultTargets().join(' and ')})` };

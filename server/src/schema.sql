@@ -393,3 +393,15 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS self_signup BOOLEAN NOT NULL DEFAULT 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS welcomed_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_prefs JSONB NOT NULL DEFAULT '{}'::jsonb;   -- { reminder: true } for the monthly claim reminder
 ALTER TABLE users ADD COLUMN IF NOT EXISTS reminded_month TEXT;                               -- 'YYYY-MM' of the last reminder sent
+
+-- Claude's automatic checks for release checklist lines (the connector's save_check with steps, run again by run_checks).
+CREATE TABLE IF NOT EXISTS checklist_checks (
+  version   TEXT NOT NULL,
+  line_key  TEXT NOT NULL,
+  covers    TEXT NOT NULL,                       -- all | part
+  by_hand   TEXT NOT NULL DEFAULT '',            -- with 'part': what a person still has to try
+  steps     JSONB NOT NULL,
+  saved_by  TEXT NOT NULL DEFAULT '',
+  saved_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (version, line_key)
+);

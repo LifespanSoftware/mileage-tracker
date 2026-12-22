@@ -16,6 +16,9 @@ import { logError } from './errors.js';
 import { handlePublic } from './support.js';
 import { handleSignup } from './signup.js';
 import { notFoundPage } from './pages.js';
+import { captureConsole } from './serverlog.js';
+
+captureConsole();
 
 const CLIENT_DIR = path.resolve(process.env.CLIENT_DIR || 'public');
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';

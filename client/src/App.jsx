@@ -3,6 +3,7 @@ import { ReportArchiveScreen } from './screens/ReportArchive.jsx';
 import { CompanyDatesScreen } from './screens/CompanyDates.jsx';
 import { CutoffReminders } from './PeriodSettings.jsx';
 import { api, session, onSignedOut, OfflineError } from './api.js';
+import { TavviButton, RobotCheck, useTavviReturn } from './Tavvi.jsx';
 import { passkeysSupported, usePasskey, passkeyErrorText } from './passkey.js';
 import { store, useStore } from './store.js';
 import { startAutoSync, stopAutoSync, sync } from './sync.js';
@@ -262,11 +263,16 @@ function Login({ onLogin, expiredFor }) {
   const [codeError, setCodeError] = useState(null);
   const [passkeyOptions, setPasskeyOptions] = useState(null);
   const [canReset, setCanReset] = useState(false);
+  const [signIn, setSignIn] = useState('local');
+  const [robot, setRobot] = useState(null);
+  // With Tavvi.app only, /#local still has the password form, so an administrator can get back in.
+  const recovery = location.hash === '#local';
+  const tavvi = useTavviReturn(onLogin);
   const [canSignUp, setCanSignUp] = useState(false);
   const [maintenance, setMaintenance] = useState(null);
   const [forgot, setForgot] = useState(false);
   useEffect(() => {
-    api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setCanSignUp(!!o?.signup); setMaintenance(o?.maintenance || null); }, () => {});
+    api('GET', '/auth/options').then((o) => { setCanReset(!!o?.passwordReset); setCanSignUp(!!o?.signup); setSignIn(o?.signIn || 'local'); setRobot(o?.altcha || null); setMaintenance(o?.maintenance || null); }, () => {});
   }, []);
 
   async function submit(e, passkey) {
@@ -275,7 +281,7 @@ function Login({ onLogin, expiredFor }) {
     setError(null);
     setCodeError(null);
     try {
-      const { token, user } = await api('POST', '/auth/login', { username, password, code: needCode && !passkey ? code.trim() : undefined, passkey });
+      const { token, user } = await api('POST', '/auth/login', { username, password, code: needCode && !passkey ? code.trim() : undefined, passkey, recovery: recovery || undefined });
       session.save(token, user);
       onLogin(user);
     } catch (err) {
@@ -305,7 +311,7 @@ function Login({ onLogin, expiredFor }) {
     await submit(null, answer);
   }
 
-  if (forgot) return <ForgotPassword username={username} onBack={() => setForgot(false)} />;
+  if (forgot) return <ForgotPassword username={username} robot={robot} onBack={() => setForgot(false)} />;
 
   return (
     <main className="login">
@@ -317,10 +323,14 @@ function Login({ onLogin, expiredFor }) {
         <span className="wheel wheel-tenths"><span className="wheel-strip"><span>0</span></span></span>
       </div>
       <h1>Mileage</h1>
-      <p className="muted">Sign in with the details your administrator gave you.</p>
+      <p className="muted">{signIn === 'tavvi' && !recovery ? 'Sign in with your Tavvi.app account.' : 'Sign in with the details your administrator gave you.'}</p>
       {maintenance && <p className="notice notice-warn" role="status">{maintenance} Administrators can still sign in.</p>}
       {expiredFor && <p className="notice">Your session ended. Sign in again to keep syncing. Nothing on this phone has been lost.</p>}
-      <form onSubmit={submit} noValidate>
+      {tavvi.busy && <p className="notice" role="status">Signing you in…</p>}
+      {tavvi.error && <p className="notice notice-warn" role="alert">{tavvi.error}</p>}
+      {signIn !== 'local' && !recovery && <TavviButton />}
+      {signIn === 'both' && <p className="muted small mt">Or use your Mileage Tracker password:</p>}
+      {(signIn !== 'tavvi' || recovery) && <form onSubmit={submit} noValidate>
         <Field label="Email or username">
           {(id) => <input id={id} type="email" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoComplete="username" autoCorrect="off" spellCheck={false} required />}
         </Field>
@@ -338,14 +348,15 @@ function Login({ onLogin, expiredFor }) {
         <button type="submit" className="btn btn-primary btn-block" disabled={busy || !username || !password || (needCode && !code.trim())}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-      </form>
-      {canReset && <p className="mt"><button type="button" className="link-btn" onClick={() => setForgot(true)}>Forgot your password?</button></p>}
+      </form>}
+      {canReset && signIn !== 'tavvi' && <p className="mt"><button type="button" className="link-btn" onClick={() => setForgot(true)}>Forgot your password?</button></p>}
       <p className="mt small">{canSignUp && <><a href="/signup">Create an account</a> · </>}<a href="/welcome">What is Mileage Tracker?</a> · <a href="/help">Help</a> · <a href="/privacy">Privacy</a></p>
     </main>
   );
 }
 
-function ForgotPassword({ username: initial, onBack }) {
+function ForgotPassword({ username: initial, robot, onBack }) {
+  const [answer, setAnswer] = useState('');
   const [username, setUsername] = useState(initial || '');
   const [error, setError] = useState(null);
   const [sent, setSent] = useState(false);
@@ -356,7 +367,7 @@ function ForgotPassword({ username: initial, onBack }) {
     setBusy(true);
     setError(null);
     try {
-      await api('POST', '/auth/forgot', { username });
+      await api('POST', '/auth/forgot', { username, altcha: answer || undefined });
       setSent(true);
     } catch (err) {
       setError(err instanceof OfflineError ? "You're offline. Connect to the internet to reset your password." : err.message);
@@ -377,7 +388,8 @@ function ForgotPassword({ username: initial, onBack }) {
             <Field label="Email address" error={error}>
               {(id) => <input id={id} type="email" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" autoComplete="username" autoCorrect="off" spellCheck={false} />}
             </Field>
-            <button type="submit" className="btn btn-primary btn-block" disabled={busy || !username.trim()}>{busy ? 'Sending…' : 'Send reset link'}</button>
+            <RobotCheck options={robot} onAnswer={setAnswer} />
+            <button type="submit" className="btn btn-primary btn-block" disabled={busy || !username.trim() || (!!robot && !answer)}>{busy ? 'Sending…' : 'Send reset link'}</button>
           </form>
         </>
       )}

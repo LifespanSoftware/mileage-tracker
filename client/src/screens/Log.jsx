@@ -26,6 +26,7 @@ export function LogScreen({ claimStartDay }) {
 
   return (
     <div className="screen log-screen">
+      <h1 className="visually-hidden">Log</h1>
       <section className="dash">
         <Odometer miles={report.totalMiles} label="this claim period" />
         <p className="dash-sub">

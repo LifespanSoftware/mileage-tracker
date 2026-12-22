@@ -26,7 +26,7 @@ const bank = http.createServer((req, res) => {
     res.end(JSON.stringify({ id: 'msg_e2e', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } }));
     return;
   }
-  res.end('{"ok":true}');
+  res.end('{"ok":true}');   // memory, and the check that a person is there (/v1/altcha/verify)
 }).listen(3297, '127.0.0.1');
 
 const env = {
@@ -49,7 +49,16 @@ fs.writeFileSync(path.join(env.UPDATE_DIR, 'status.json'), JSON.stringify({
   window: { from: '03:30', until: '05:30' }, ci: { sha: 'abc', state: 'passed', detail: "GitHub's checks passed." },
   autoWait: { at: new Date().toISOString(), version: '9.9.9', reasons: ['Database backup is running.'] },
 }));
-const code = await withServer({ db: 'mileage_test_e2e', port: 3190, env, clientDir }, (base) =>
-  run(process.execPath, [path.join(here, 'app.test.mjs')], { BASE: base, ...env }));
+let code = 0;
+if (!process.env.ONLY || process.env.ONLY === 'app') {
+  code ||= await withServer({ db: 'mileage_test_e2e', port: 3190, env, clientDir }, (base) =>
+    run(process.execPath, [path.join(here, 'app.test.mjs')], { BASE: base, ...env }));
+}
+// Tavvi.app sign-in and the accessibility checks, on a server of their own.
+if (!process.env.ONLY || process.env.ONLY === 'network') {
+  const net = { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3201', TAVVI_PORT: '3298', TAVVI_ISSUER: 'http://127.0.0.1:3298', TAVVI_API_URL: 'http://127.0.0.1:3298', TAVVI_APP_KEY: 'tk_e2e', SIGN_IN_MODE: 'both' };
+  code ||= await withServer({ db: 'mileage_test_e2e_network', port: 3201, env: net, clientDir }, (base) =>
+    run(process.execPath, [path.join(here, 'network.test.mjs')], { BASE: base, ...net }));
+}
 bank.close();
 process.exit(code);

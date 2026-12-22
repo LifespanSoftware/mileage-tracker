@@ -28,9 +28,9 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem .5
 export const footer = (version = VERSION) => `<footer><p><strong>Lifespan Software</strong> · Mileage Tracker</p><p><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/cookies">Cookies</a><a href="/help#contact">Contact</a><a href="/help">Help</a><a href="/accessibility">Accessibility</a><a href="/status">Status</a><span>Version ${esc(version)}</span></p></footer>`;
 
 /** Every public page's frame: skip link, title, the foot. `index: true` lets search engines in (the landing page only). */
-export function shell(title, body, { index = false, back = true, description = '' } = {}) {
+export function shell(title, body, { index = false, back = true, description = '', head = '' } = {}) {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="${index ? 'index, follow' : 'noindex, nofollow'}">${description ? `<meta name="description" content="${esc(description)}">` : ''}<link rel="icon" href="/icon.svg" type="image/svg+xml"><title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
+<meta name="robots" content="${index ? 'index, follow' : 'noindex, nofollow'}">${description ? `<meta name="description" content="${esc(description)}">` : ''}<link rel="icon" href="/icon.svg" type="image/svg+xml">${head}<title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
 <body><a href="#main" style="position:absolute;left:-999px">Skip to the content</a><main id="main">
 ${back ? '<nav class="top"><a href="/">← Back to Mileage Tracker</a></nav>' : ''}
 <h1>${esc(title)}</h1>${body}
@@ -43,9 +43,22 @@ export function notFoundPage() {
   return shell('Page not found', '<p>There is nothing at this address. It may have moved, or the link may be wrong.</p><p><a href="/">Go to Mileage Tracker</a> · <a href="/welcome">What is Mileage Tracker?</a> · <a href="/help">Help</a></p>');
 }
 
+/** Canonical link, the card shown when the page is shared, and structured data for search engines. */
+function sharing({ title, description, url, image, faq }) {
+  const data = { '@context': 'https://schema.org', '@graph': [
+    { '@type': 'Organization', '@id': 'https://lifespansoftware.com/#org', name: 'Lifespan Software', url: 'https://lifespansoftware.com/' },
+    { '@type': 'SoftwareApplication', name: title, description, url, image, applicationCategory: 'BusinessApplication', operatingSystem: 'Web', publisher: { '@id': 'https://lifespansoftware.com/#org' } },
+    { '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+  ] };
+  const meta = [['og:type', 'website'], ['og:site_name', title], ['og:title', title], ['og:description', description], ['og:url', url], ['og:image', image], ['og:image:alt', title]];
+  return `<link rel="canonical" href="${esc(url)}">${meta.map(([p, c]) => `<meta property="${p}" content="${esc(c)}">`).join('')}`
+    + `<meta name="twitter:card" content="summary"><script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
+}
+
 /** The public home page: what the app does, how it works, questions, and the sign-up button. */
-export function landingPage({ signup }) {
+export function landingPage({ signup, pictures = { icon: '/icon-512.png', log: '/welcome-log.png', journeys: '/welcome-journeys.png', report: '/welcome-report.png' }, base = '' }) {
   const cta = `<a class="cta" href="/signup">${signup ? 'Create an account' : 'Sign up'}</a> <a href="/">Sign in</a>`;
+  const description = 'Log business journeys and fuel on your phone and make your mileage claim in a minute. Works offline.';
   const faq = [
     ['Does it work without a signal?', 'Yes. Journeys and fuel are saved on your phone first and sync when you are online again.'],
     ['What can I claim?', 'It works out your business miles at the pence (or cents) per mile you set for each period, and builds a monthly claim as a PDF or CSV.'],
@@ -58,12 +71,12 @@ export function landingPage({ signup }) {
 <p>${cta}</p>
 <h2>What it does</h2>
 <ul><li>Log a journey with the miles, or the start and end of the odometer.</li><li>Keep fuel purchases with a photo of the receipt.</li><li>Set your rate per mile for each period, for as many vehicles as you drive.</li><li>Make the month's claim as a PDF or CSV.</li></ul>
-<p><img src="/welcome-log.png" alt="The Log screen, where a journey is entered" width="320" loading="lazy"> <img src="/welcome-journeys.png" alt="The list of journeys" width="320" loading="lazy"> <img src="/welcome-report.png" alt="A monthly claim report" width="320" loading="lazy"></p>
+<p><img src="${esc(pictures.log)}" alt="The Log screen, where a journey is entered" width="320" loading="lazy"> <img src="${esc(pictures.journeys)}" alt="The list of journeys" width="320" loading="lazy"> <img src="${esc(pictures.report)}" alt="A monthly claim report" width="320" loading="lazy"></p>
 <h2>How it works</h2>
 <ol><li><strong>Sign up</strong> and confirm your email address.</li><li><strong>Log</strong> each journey as you go. It works offline.</li><li><strong>Claim</strong>: open Report, pick the month, and send the PDF.</li></ol>
 <h2>Questions and answers</h2>
 ${faq.map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
-<p>${cta}</p>`, { index: true, back: false, description: 'Log business journeys and fuel on your phone and make your mileage claim in a minute. Works offline.' });
+<p>${cta}</p>`, { index: true, back: false, description, head: base ? sharing({ title: 'Mileage Tracker', description, url: `${base}/welcome`, image: new URL(pictures.icon, base).href, faq }) : '' });
 }
 
 /** The sign-up form. `mode` is 'open' or 'approval'; `notice` is a message above the form. */
@@ -103,7 +116,7 @@ export function helpPage({ version }) {
 <h2>Logging journeys</h2><p>On the Log tab, choose the date, enter the miles (or the start and end odometer) and save. Journeys sync to your other devices when you are online, and everything keeps working without a connection.</p>
 <h2>Fuel and receipts</h2><p>On Fuel, add a purchase and photograph the receipt. The app reads the date, amount and litres for you to check before saving.</p>
 <h2>Rates and reports</h2><p>Rates holds your pence (or cents) per mile for each period. Report builds the claim for a month or claim period as a PDF or CSV.</p>
-<h2>Signing in</h2><p>Your administrator creates your account. If "Forgot your password?" is on, it emails you a link; otherwise ask your administrator to reset it. Two-step sign-in and passkeys are under Settings.</p>
+<h2>Signing in</h2><p>Your administrator creates your account. If the sign-in screen offers "Sign in with Tavvi.app Account", one account works for every Lifespan Software app. If "Forgot your password?" is on, it emails you a link; otherwise ask your administrator to reset it. Two-step sign-in and passkeys are under Settings.</p>
 <h2>Your data</h2><p>Settings → Help and your data lets you download everything the app keeps about you, or delete your account, without asking anyone.</p>
 <h2 id="contact">Get in touch</h2>
 <p>Signed in, use Settings → Help and your data for "Report a problem" and "Suggest an idea". Replies to messages sent through the app can also be read at <a href="${MESSAGES_URL}">tavvi.app → Messages</a>.</p>
@@ -126,7 +139,7 @@ export const DEFAULT_LEGAL = {
   terms: `<h2>Using Mileage Tracker</h2><p>Mileage Tracker helps you record journeys and fuel and prepare mileage claims. You are responsible for checking that the figures are right before you submit a claim.</p>
 <h2>Your account</h2><p>Keep your password private. Tell your administrator if you think someone else has used your account.</p>
 <h2>No guarantee</h2><p>The service is provided as it is. Keep your own copy of anything you cannot afford to lose; the app backs up the server each day, but that is not a promise.</p>`,
-  cookies: `<p>Mileage Tracker keeps what it needs on your device so you stay signed in and can work offline: a sign-in token and your data in the browser's local storage. It sets no advertising or analytics cookies, so there is no consent banner to answer.</p>`,
+  cookies: `<p>Mileage Tracker keeps what it needs on your device so you stay signed in and can work offline: a sign-in token and your data in the browser's local storage. If you sign in with a Tavvi.app account, cookies that last a few minutes keep that sign-in yours. It sets no advertising or analytics cookies, so there is no consent banner to answer.</p>`,
 };
 
 /** A legal page: the published copy if there is one, else the built-in text. `doc` is { version, effective, html } or null. */

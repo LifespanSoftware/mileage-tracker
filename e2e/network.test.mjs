@@ -1,0 +1,110 @@
+// In a browser: Sign in with Tavvi.app Account (against a stand-in Tavvi.app), the Tavvi.app settings, and an automatic
+// accessibility check (axe, WCAG 2.2 AA) of the public pages and the app's main screens, light and dark.
+// run.mjs starts it on a second server with TAVVI_* set.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fakeTavvi } from '../server/test/fake-tavvi.mjs';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const AXE = require.resolve('axe-core/axe.min.js');
+const BASE = process.env.BASE;
+const ORIGINS = [new URL(BASE).origin, `http://127.0.0.1:${process.env.TAVVI_PORT}`];
+const step = (name) => console.log(`PASS ${name}`);
+const browser = await chromium.launch();
+const bank = await fakeTavvi({ port: Number(process.env.TAVVI_PORT), key: process.env.TAVVI_APP_KEY, app: BASE });
+const problems = [];
+
+async function device(colorScheme = 'light') {
+  // axe is put into the page by the test, so the page's own security policy is set aside here (app.test.mjs checks it).
+  const context = await browser.newContext({ viewport: { width: 400, height: 850 }, colorScheme, reducedMotion: 'reduce', bypassCSP: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => problems.push(e.message));
+  await context.route((url) => !ORIGINS.includes(url.origin), (route) => route.abort());
+  return page;
+}
+async function checkAxe(page, name) {
+  await page.addScriptTag({ path: AXE });
+  const { violations } = await page.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
+  for (const v of violations) problems.push(`${name}: ${v.id} (${v.help}) ${v.nodes.slice(0, 3).map((n) => `${n.target.join(' ')} ${n.failureSummary?.split('\n')[1]?.trim() || ''}`).join(' | ')}`);
+}
+
+try {
+  const page = await device();
+
+  // ── First sign-in with a password, then Site settings → Tavvi.app ──
+  await page.goto(BASE);
+  await page.getByLabel('Email or username').fill('admin@example.com');
+  await page.getByLabel('Password').fill(process.env.ADMIN_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByLabel('Password you were given').fill(process.env.ADMIN_PASSWORD);
+  await page.getByLabel('New password', { exact: true }).fill('my-own-secret-99');
+  await page.getByLabel('New password again').fill('my-own-secret-99');
+  await page.getByRole('button', { name: 'Save password' }).click();
+  await page.getByRole('navigation', { name: 'Main' }).waitFor();
+  await page.goto(`${BASE}/#site-settings`);
+  await page.getByRole('button', { name: 'Test Tavvi.app' }).click();
+  await page.getByText('Connected as Mileage Tracker').waitFor();
+  await page.getByText(`${BASE}/auth/tavvi/callback`).waitFor();
+  step('Site settings: Test Tavvi.app says what is on and which addresses to enter');
+
+  // ── An existing account signs in with Tavvi.app: the password here once, then never again ──
+  bank.person = { sub: 'admin-1', email: 'admin@example.com', name: 'Ada', amr: ['pwd', 'otp'], role: 'admin' };
+  const phone = await device();
+  await phone.goto(BASE);
+  await phone.getByRole('link', { name: 'Sign in with Tavvi.app Account' }).click();
+  await phone.locator('input[type=password]').fill('my-own-secret-99');
+  await checkAxe(phone, 'link accounts page');
+  await phone.locator('button[type=submit], input[type=submit]').first().click();
+  await phone.getByRole('navigation', { name: 'Main' }).waitFor();
+  assert.ok(!/tavvi\?code/.test(phone.url()), 'the one-time code leaves the address');
+  await phone.goto(`${BASE}/#more`);
+  await phone.getByRole('link', { name: 'LoopyKin' }).waitFor();
+  await phone.getByLabel('Name').fill('Ada L');
+  await phone.getByRole('button', { name: 'Save details' }).click();
+  await phone.getByText('Details saved, here and in your Tavvi.app account (LoopyKin too)').waitFor();
+  step('Sign in with Tavvi.app Account, Your Lifespan apps, and a name saved to both');
+
+  // ── Tavvi.app only: no password form, except at the recovery address ──
+  await page.locator('form').filter({ hasText: 'How people sign in' }).getByLabel('How people sign in').selectOption('tavvi');
+  await page.getByRole('button', { name: 'Save tavvi.app' }).click();
+  await page.getByText('Saved', { exact: true }).waitFor();
+  const other = await device();
+  await other.goto(BASE);
+  await other.getByRole('link', { name: 'Sign in with Tavvi.app Account' }).waitFor();
+  assert.equal(await other.getByLabel('Password').count(), 0, 'no password form');
+  await other.goto(`${BASE}/#local`);
+  await other.reload();
+  await other.getByLabel('Email or username').fill('admin@example.com');
+  await other.getByLabel('Password').fill('my-own-secret-99');
+  await other.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await other.getByRole('navigation', { name: 'Main' }).waitFor();
+  step('Tavvi.app only hides the password form, and /#local still lets an administrator in');
+
+  // ── Accessibility ──
+  for (const scheme of ['light', 'dark']) {
+    const guest = await device(scheme);
+    for (const p of ['/', '/welcome', '/signup', '/help', '/privacy', '/accessibility', '/status', '/no-such-page']) {
+      await guest.goto(BASE + p);
+      if (p === '/') await guest.getByRole('link', { name: 'Sign in with Tavvi.app Account' }).waitFor();
+      await checkAxe(guest, `${p} (${scheme})`);
+    }
+    await phone.emulateMedia({ colorScheme: scheme });
+    for (const screen of ['log', 'trips', 'fuel', 'rates', 'report', 'more', 'support', 'site-settings', 'status', 'users', 'backups', 'connector']) {
+      await phone.goto(`${BASE}/#${screen}`);
+      await phone.locator('.screen').waitFor();
+      await phone.waitForLoadState('networkidle');
+      await checkAxe(phone, `#${screen} (${scheme})`);
+    }
+  }
+  assert.deepEqual(problems, [], 'no accessibility problems or browser errors');
+  step('accessibility: public pages and main screens pass WCAG 2.2 AA checks, light and dark');
+  console.log('\nALL PASSED');
+} catch (e) {
+  console.error(`\nFAILED: ${problems.length ? `${problems.length} problems:\n  ${problems.join('\n  ')}` : e.stack || e}`);
+  process.exitCode = 1;
+} finally {
+  await bank.close();
+  await browser.close();
+}

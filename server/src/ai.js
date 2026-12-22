@@ -47,8 +47,8 @@ export async function readReceipt(data, mime) {
   if (!(await receiptAiReady())) throw new HttpError(409, 'Reading receipts with AI needs the Knowledge Bank set up on Site settings, with Claude allowed for this app');
   const isPdf = mime === 'application/pdf';
   if (!isPdf && !IMAGE_TYPES.has(mime)) throw new HttpError(415, 'AI can read JPEG, PNG, WebP or PDF receipts');
-  const { url, key } = config();
-  const client = new Anthropic({ apiKey: key, baseURL: `${url}/anthropic`, timeout: 60000, maxRetries: 1 });
+  const { ai, key } = config();
+  const client = new Anthropic({ apiKey: key, baseURL: ai, timeout: 60000, maxRetries: 1 });
   const source = { type: 'base64', media_type: mime, data: data.toString('base64') };
   let response;
   try {

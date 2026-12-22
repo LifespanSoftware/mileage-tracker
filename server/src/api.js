@@ -8,12 +8,14 @@ import { limitAttempts, refuseIfOver, hit, clearAttempts } from './ratelimit.js'
 import { newSecret, verifyCode, otpauthUri } from './totp.js';
 import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from './webauthn.js';
 import { mailConfigured, appUrl, sendBranded } from './mail.js';
-import { maintenanceOn, maintenanceMessage, feature, features, currency, signupMode, selfSignupOpen } from './settings.js';
+import { maintenanceOn, maintenanceMessage, feature, features, currency, signupMode, selfSignupOpen, signInMode } from './settings.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
+import { count } from './usage.js';
 import { readReceipt, receiptAiReady } from './ai.js';
+import { altchaForApp, verifyAltcha, noteRefusal } from './botcheck.js';
 import {
-  authenticate, authenticateAdmin, hashPassword, verifyPassword, signToken, publicUser, DUMMY_HASH, startSession, SESSION_DAYS,
+  authenticate, authenticateAdmin, hashPassword, verifyPassword, signToken, publicUser, hasPassword, DUMMY_HASH, startSession, SESSION_DAYS,
 } from './auth.js';
 import {
   runBackup, restoreBackup, fetchBackupFile, defaultTargets, s3Configured, BACKUP_DIR, backupSchedule,
@@ -126,15 +128,18 @@ async function checkPasskey(user, answer, host) {
  * Returns { user }, or { error, twoFactorRequired } when it isn't enough to sign in. Used by the app's
  * sign-in and by the connector's sign-in page.
  */
-export async function checkSignIn({ username: rawName, password: rawPassword, code, passkey, host, ip }) {
+export async function checkSignIn({ username: rawName, password: rawPassword, code, passkey, host, ip, recovery = false }) {
   await limitAttempts(`login:${ip}`, LOGIN_LIMIT);
   const username = str(rawName, 100).trim().toLowerCase();
   const password = String(rawPassword || '');
   if (!username || !password) throw new HttpError(400, 'Enter your username and password');
+  const tavviOnly = signInMode() === 'tavvi';
+  if (tavviOnly && !recovery) return { error: 'Sign in with your Tavvi.app account instead.' };
   const { rows } = await query('SELECT * FROM users WHERE username = $1', [username]);
   const user = rows[0];
   const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
-  if (!user || !ok || !user.is_active) return { error: 'Wrong username or password' };
+  // With Tavvi.app only, the recovery address lets administrators in with their password here, and nobody else.
+  if (!user || !ok || !user.is_active || (tavviOnly && !user.is_admin)) return { error: 'Wrong username or password' };
   // Someone who signed themselves up gets in only after confirming their email address (and, when an admin approves people, after that).
   if (!user.email_confirmed) return { error: 'Confirm your email address first: use the link in the email we sent you.' };
   if (user.pending_approval) return { error: 'An administrator has not approved your account yet. You will get an email when they do.' };
@@ -169,6 +174,8 @@ api.post('/api/auth/login', async (req) => {
 api.get('/api/auth/options', async () => ({
   passwordReset: mailConfigured() && feature('passwordReset'),
   signup: selfSignupOpen() && mailConfigured(),
+  signIn: signInMode(),
+  altcha: altchaForApp(),
   maintenance: maintenanceOn() ? maintenanceMessage() : null,
 }));
 
@@ -176,8 +183,11 @@ api.get('/api/auth/options', async () => ({
 // For accounts whose username is an email address, or that have an email address saved. The reply never says whether the account exists.
 
 api.post('/api/auth/forgot', async ({ body, ip }) => {
+  if (signInMode() === 'tavvi') throw new HttpError(404, 'People sign in with Tavvi.app here. Reset your password at tavvi.app.');
   if (!mailConfigured() || !feature('passwordReset')) throw new HttpError(404, "Password reset by email isn't set up on this server. Ask your administrator.");
   await limitAttempts(`forgot:${ip}`, RESET_IP_LIMIT);
+  const robot = await verifyAltcha(body.altcha, 'forgot');
+  if (!robot.ok) { noteRefusal('forgot', robot.reason, ip); throw new HttpError(400, 'The check that you are a person did not go through. Try again in a moment.'); }
   const username = str(body.username, 100).trim().toLowerCase();
   const { rows } = await query('SELECT * FROM users WHERE username = $1 AND is_active AND email_confirmed AND NOT pending_approval', [username]);
   const user = rows[0];
@@ -204,7 +214,7 @@ api.post('/api/auth/reset', async ({ body, ip }) => {
   const user = await withTx(async (c) => {
     const { rows } = await c.query(
       `DELETE FROM password_resets r USING users u
-       WHERE r.token_hash=$1 AND r.expires_at > now() AND u.id = r.user_id AND u.is_active RETURNING u.*, r.purpose`, [sha256(body.token)]);
+       WHERE r.token_hash=$1 AND r.expires_at > now() AND r.purpose IN ('reset', 'invite') AND u.id = r.user_id AND u.is_active RETURNING u.*, r.purpose`, [sha256(body.token)]);
     if (!rows[0]) {
       throw new HttpError(400, body.invite
         ? 'That invite link has expired or already been used. Ask your administrator to send a new one.'
@@ -231,7 +241,10 @@ api.put('/api/auth/me', async (req) => {
     'UPDATE users SET display_name=$1, vehicle=$2, updated_at=now() WHERE id=$3 RETURNING *',
     [str(req.body.displayName ?? me.display_name), str(req.body.vehicle ?? me.vehicle), me.id]
   );
-  return { user: publicUser(rows[0]) };
+  // A new name goes to their Tavvi.app account too, when they have one.
+  const { sendProfile } = await import('./tavvi.js');
+  const tavvi = rows[0].display_name !== me.display_name ? await sendProfile(rows[0]) : { sent: false };
+  return { user: publicUser(rows[0]), tavvi };
 });
 
 api.post('/api/auth/password', async (req) => {
@@ -307,6 +320,7 @@ api.post('/api/auth/logout', async (req) => {
 
 const RECOVERY_CODES = 10;
 const needPassword = async (me, password) => {
+  if (!hasPassword(me)) throw new HttpError(400, 'You sign in with Tavvi.app, so there is no password here');
   if (!(await verifyPassword(String(password || ''), me.password_hash))) throw new HttpError(400, 'That password is wrong');
 };
 
@@ -687,6 +701,7 @@ api.post('/api/sync', async (req) => {
   if (inTrips.length + inRates.length + inFuel.length + inVehicles.length > MAX_BATCH) throw new HttpError(413, `Send at most ${MAX_BATCH} changes per sync`);
   let cursor = Math.max(0, Math.floor(Number(req.body.cursor) || 0));
   const rejected = [];
+  const added = { trips: 0, fuel: 0 };
 
   const out = await withTx(async (c) => {
     // Serialise syncs per user so the pull cursor can never skip a row committed out of order.
@@ -739,7 +754,7 @@ api.post('/api/sync', async (req) => {
     for (const raw of inTrips) {
       const t = cleanTrip(raw);
       if (!t) { rejected.push({ kind: 'trip', id: raw?.id ?? null }); continue; }
-      await c.query(
+      const saved = await c.query(
         `INSERT INTO trips (id,user_id,trip_date,description,start_odometer,end_odometer,miles,rate_override_pence,deleted,client_updated_at,vehicle_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET
@@ -749,16 +764,18 @@ api.post('/api/sync', async (req) => {
            rate_override_pence=EXCLUDED.rate_override_pence, deleted=EXCLUDED.deleted,
            client_updated_at=EXCLUDED.client_updated_at, server_seq=nextval('sync_seq')
          WHERE trips.user_id = EXCLUDED.user_id
-           AND EXCLUDED.client_updated_at >= trips.client_updated_at`,
+           AND EXCLUDED.client_updated_at >= trips.client_updated_at
+         RETURNING (xmax = 0) AS added`,
         [t.id, me.id, t.tripDate, t.description, t.startOdometer, t.endOdometer, t.miles,
          t.rateOverridePence, t.deleted, t.updatedAt, t.vehicleId ?? null, t.vehicleId !== undefined]
       );
+      if (saved.rows[0]?.added && !t.deleted) added.trips++;
     }
 
     for (const raw of inFuel) {
       const f = cleanFuel(raw);
       if (!f) { rejected.push({ kind: 'fuel', id: raw?.id ?? null }); continue; }
-      await c.query(
+      const saved = await c.query(
         `INSERT INTO fuel_purchases (id,user_id,purchase_date,amount_pence,litres,odometer,description,receipt_ids,deleted,client_updated_at,vehicle_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET
@@ -767,10 +784,12 @@ api.post('/api/sync', async (req) => {
            odometer=EXCLUDED.odometer, description=EXCLUDED.description, receipt_ids=EXCLUDED.receipt_ids,
            deleted=EXCLUDED.deleted, client_updated_at=EXCLUDED.client_updated_at, server_seq=nextval('sync_seq')
          WHERE fuel_purchases.user_id = EXCLUDED.user_id
-           AND EXCLUDED.client_updated_at >= fuel_purchases.client_updated_at`,
+           AND EXCLUDED.client_updated_at >= fuel_purchases.client_updated_at
+         RETURNING (xmax = 0) AS added`,
         [f.id, me.id, f.purchaseDate, f.amountPence, f.litres, f.odometer, f.description,
          JSON.stringify(f.receiptIds), f.deleted, f.updatedAt, f.vehicleId ?? null, f.vehicleId !== undefined]
       );
+      if (saved.rows[0]?.added && !f.deleted) added.fuel++;
     }
 
     const trips = await c.query('SELECT * FROM trips WHERE user_id=$1 AND server_seq > $2 ORDER BY server_seq', [me.id, cursor]);
@@ -784,6 +803,8 @@ api.post('/api/sync', async (req) => {
       vehicles: vehicles.rows.map(vehicleOut),
     };
   });
+  count('journeys_added', added.trips);
+  count('fuel_added', added.fuel);
   return { ...out, rejected };
 });
 
@@ -981,6 +1002,7 @@ api.post('/api/report-archives', async req => {
   try {
     await query('INSERT INTO report_archives (id,user_id,report_month,filename,object_key,size_bytes) VALUES ($1,$2,$3,$4,$5,$6)', [id,me.id,month,filename,key,data.length]);
   } catch (err) { await deleteReportObject(key).catch(() => {}); throw err; }
+  count('reports_archived');
   return { id };
 });
 async function ownedReport(req) {

@@ -4,6 +4,7 @@ import { feedback } from './knowledgebank.js';
 import { query } from './db.js';
 import { HttpError } from './http.js';
 import { audit } from './audit.js';
+import { queueEvent } from './outbox.js';
 import { runBackup, getKeep, setKeep, pruneBackups, MAX_KEEP, exclusive, defaultTargets } from './backup.js';
 
 const MAX_PENDING = 20;
@@ -180,7 +181,8 @@ export const KINDS = {
       return { params: { error_id: Number(rows[0].id) }, summary: `Mark error ${rows[0].id} as resolved: "${rows[0].message.slice(0, 160)}". It comes back if it happens again` };
     },
     async apply({ error_id: id }) {
-      await query('UPDATE error_log SET resolved_at=now() WHERE id=$1 AND resolved_at IS NULL', [id]);
+      const { rowCount } = await query('UPDATE error_log SET resolved_at=now() WHERE id=$1 AND resolved_at IS NULL', [id]);
+      if (rowCount) await queueEvent('error.resolved', { id: String(id) });
       return 'Marked resolved';
     },
   },
@@ -195,6 +197,7 @@ export async function requestChange(kind, input, reason, requestedBy) {
     `INSERT INTO change_requests (kind, params, summary, reason, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
     [kind, JSON.stringify(params), summary, String(reason ?? '').slice(0, 1000), requestedBy]);
   await audit({ username: requestedBy }, 'change.request', { target: summary });
+  await queueEvent('approval.waiting', { id: String(rows[0].id), kind: 'claude_change', change: kind, summary, reason: rows[0].reason });
   return rows[0];
 }
 
@@ -210,6 +213,7 @@ export async function decideChange(id, approve, admin, ip) {
   feedback(`Claude asked Mileage Tracker to: ${request.summary}${request.reason ? `. Its reason: ${request.reason}` : ''}`, approve, { topic: 'claude requests' });
   if (!approve) {
     await audit(admin, 'change.reject', { target: request.summary, ip });
+    await queueEvent('approval.decided', { id: String(request.id), kind: 'claude_change', summary: request.summary, status: 'rejected', by: admin.username });
     return { ...request };
   }
   let status = 'applied';
@@ -222,6 +226,7 @@ export async function decideChange(id, approve, admin, ip) {
   }
   await query('UPDATE change_requests SET status=$2, result=$3 WHERE id=$1', [request.id, status, result]);
   await audit(admin, 'change.approve', { target: request.summary, detail: { outcome: status, result }, ip });
+  await queueEvent('approval.decided', { id: String(request.id), kind: 'claude_change', summary: request.summary, status, result, by: admin.username });
   return { ...request, status, result };
 }
 

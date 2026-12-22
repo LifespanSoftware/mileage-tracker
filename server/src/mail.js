@@ -24,10 +24,22 @@ async function getTransport() {
   return transport;
 }
 
+let working = true;
+/** False once the mail server couldn't be reached or refused the sign-in, until an email goes through again. For /status. */
+export const mailWorking = () => working;
+const SERVER_FAULTS = ['EAUTH', 'ECONNECTION', 'ETIMEDOUT', 'ESOCKET', 'EDNS'];
+
 /** `html` and `headers` (like List-Unsubscribe) are optional; renderEmail (emails.js) makes the text and html together. */
 export async function sendMail({ to, subject, text, html, headers }) {
   const t = await getTransport();
-  await t.sendMail({ from: setting('SMTP_FROM') || setting('SMTP_USER') || 'mileage@localhost', to, subject, text, ...(html ? { html } : {}), ...(headers ? { headers } : {}) });
+  const mail = { from: setting('SMTP_FROM') || setting('SMTP_USER') || 'mileage@localhost', to, subject, text, ...(html ? { html } : {}), ...(headers ? { headers } : {}) };
+  try {
+    await t.sendMail(mail);
+    working = true;
+  } catch (e) {
+    if (SERVER_FAULTS.includes(e.code)) working = false;   // not one address being refused
+    throw e;
+  }
 }
 
 import { renderEmail } from './emails.js';

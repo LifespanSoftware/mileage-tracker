@@ -7,7 +7,7 @@ const MAX_SIDE = 1800;          // pixels on the longest side; plenty to read a 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
 
-async function shrink(file) {
+export async function shrink(file) {
   if (!file.type.startsWith('image/')) return file;
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });

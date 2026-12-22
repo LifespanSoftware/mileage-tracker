@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { query } from './db.js';
 import { raiseAlert } from './alerts.js';
+import { queueEvent } from './outbox.js';
 
 const clip = (v, max) => String(v ?? '').slice(0, max);
 
@@ -24,6 +25,7 @@ export async function logError(source, error, context = {}) {
       [fingerprint, source, message, stack, JSON.stringify(context)]);
     // An alert the first time, and when one that was resolved comes back.
     if (e.count === 1 || e.was_resolved) {
+      await queueEvent(e.was_resolved ? 'error.reopened' : 'error.new', { id: String(e.id), source, message, count: e.count });
       const where = { server: 'on the server', app: 'in the app on a device', job: 'in a background job' }[source] || source;
       await raiseAlert({
         key: `error:${e.id}`, level: source === 'app' ? 'warn' : 'error', page: 'errors',

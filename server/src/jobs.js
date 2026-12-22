@@ -12,6 +12,10 @@ import { updateStatus, checkForUpdate } from './updates.js';
 import { SESSION_DAYS } from './auth.js';
 import { smtpConfigured } from './mail.js';
 import { checkEmailAuth } from './emailauth.js';
+import { queueEvent, queueOnce, sendOutbox, outboxState } from './outbox.js';
+import { appKey } from './tavviapi.js';
+import { tidyUsage } from './usage.js';
+import { uploadPictures } from './pictures.js';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -53,7 +57,12 @@ async function healthCheck() {
       await raiseAlert({ key: 'email-auth', level: 'warn', title: 'Email may land in spam', detail: `${bad.map((c) => `${c.name}: ${c.detail}`).join(' ')}`, page: 'site-settings' });
     }
   }
+  if ((await outboxState()).waited_minutes >= 60) found.push('events waiting for the Network Manager');
   const u = await updateStatus();
+  if (u.available) await queueOnce('update.available', u.latest.version, { version: u.latest.version, running: u.current?.version || null });
+  if (u.present && u.lastUpdate?.at) {
+    await queueOnce(u.lastUpdate.ok ? 'update.finished' : 'update.failed', u.lastUpdate.at, { version: u.lastUpdate.to, from: u.lastUpdate.from, message: u.lastUpdate.message });
+  }
   if (u.present && u.available) {
     found.push(`version ${u.latest.version} available`);
     await raiseAlert({ key: `update:${u.latest.version}`, level: 'info', title: `Version ${u.latest.version} is available`, detail: u.mode === 'auto' && !u.held ? `It installs itself at a safe moment from ${u.window?.from || u.time}, or update now from the Status page.` : 'Update from the Status page, or let it install itself (Status, Updates, Change).', page: 'status' });
@@ -146,6 +155,9 @@ export const JOBS = [
         SELECT (SELECT count(*) FROM a) + (SELECT count(*) FROM b) + (SELECT count(*) FROM c) + (SELECT count(*) FROM d)
              + (SELECT count(*) FROM e) + (SELECT count(*) FROM h) AS sign_in,
              (SELECT count(*) FROM f)::int AS errors, (SELECT count(*) FROM g)::int AS activity`, [SESSION_DAYS]);
+      await tidyUsage();
+      await query('DELETE FROM tavvi_seen_tokens WHERE expires_at < now()');
+      await query('DELETE FROM tavvi_handoffs WHERE expires_at < now()');
       const parts = [];
       if (Number(r.sign_in)) parts.push(plural(Number(r.sign_in), 'expired sign-in record'));
       if (r.errors) parts.push(plural(r.errors, 'old error'));
@@ -155,9 +167,29 @@ export const JOBS = [
   },
 ];
 
+/** Runs every minute, so it only shows on Scheduled jobs: no log line for each run. */
+JOBS.push({
+  id: 'network-events',
+  name: 'Send events to the Network Manager',
+  describe: 'Every minute, sends new messages, errors, backups and other events to the Network Manager at Tavvi.app, and tries again what it has not confirmed. Does nothing until the app key is set on Site settings.',
+  schedule: () => (appKey() ? 'every minute' : 'off'),
+  nextAfter: (now) => (appKey() ? new Date(now.getTime() + 60 * 1000) : null),
+  quiet: true,
+  run: async () => (appKey() ? sendOutbox() : 'The app key is not set'),
+});
+
+JOBS.push({
+  id: 'pictures',
+  name: 'Upload pictures to cdn.tavvi.app',
+  describe: "Once a day, puts the welcome page's pictures and the logo in the network's media library if they are new. Does nothing until the app key is set on Site settings.",
+  schedule: () => (appKey() ? 'daily' : 'off'),
+  nextAfter: (now) => (appKey() ? new Date(now.getTime() + DAY) : null),
+  run: () => uploadPictures(),
+});
+
 const running = new Set();
 /** The names of the jobs running now. */
-export const runningJobs = () => JOBS.filter((j) => running.has(j.id)).map((j) => j.name);
+export const runningJobs = () => JOBS.filter((j) => running.has(j.id) && !j.quiet).map((j) => j.name);
 const nextRun = new Map();
 const timers = new Map();
 
@@ -182,14 +214,17 @@ export async function runJob(job, trigger) {
   } catch (e) {
     status = 'failed';
     result = e.message;
-    if (!(e instanceof HttpError && e.status === 409)) await logError('job', e, { job: job.name, trigger });
+    if (!(e instanceof HttpError && e.status === 409)) {
+      await logError('job', e, { job: job.name, trigger });
+      if (job.id !== 'backup') await queueEvent('job.failed', { id: job.id, name: job.name, message: e.message });
+    }
   } finally {
     running.delete(job.id);
   }
   const { rows: [done] } = await query(
     'UPDATE job_runs SET finished_at=now(), status=$2, result=$3 WHERE id=$1 RETURNING *', [run.id, status, result.slice(0, 2000)]);
   await query('DELETE FROM job_runs WHERE job=$1 AND id NOT IN (SELECT id FROM job_runs WHERE job=$1 ORDER BY id DESC LIMIT $2)', [job.id, KEEP_RUNS]);
-  console.log(`Job ${job.id} (${trigger}): ${status}${result ? ` - ${result}` : ''}`);
+  if (!job.quiet) console.log(`Job ${job.id} (${trigger}): ${status}${result ? ` - ${result}` : ''}`);
   return runOut(done);
 }
 
@@ -210,7 +245,7 @@ function plan(job) {
 
 // A new backup time on Site settings takes effect straight away.
 let started = false;
-onSettingsChange(() => { if (started) plan(findJob('backup')); });
+onSettingsChange(() => { if (started) { plan(findJob('backup')); plan(findJob('network-events')); plan(findJob('pictures')); } });
 
 /** Start the schedule. The tidy-ups also run once now; the backup waits for its time of day. */
 export async function startJobs() {
@@ -219,7 +254,7 @@ export async function startJobs() {
   warnAboutBackupTime();
   started = true;
   for (const job of JOBS) {
-    if (job.id !== 'backup') runJob(job, 'start').catch(() => {});
+    if (job.id !== 'backup' && !job.quiet) runJob(job, 'start').catch(() => {});
     plan(job);
   }
   console.log(`Scheduled backups: ${backupSchedule()} (${process.env.TZ || 'server time'})`);

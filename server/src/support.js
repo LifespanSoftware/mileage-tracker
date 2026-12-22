@@ -6,16 +6,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { query, withTx } from './db.js';
-import { HttpError, readRaw, sendHtml, sendJson } from './http.js';
+import { HttpError, readRaw, sendBytes, sendHtml, sendJson } from './http.js';
 import { api } from './api.js';
-import { authenticate, authenticateAdmin, verifyPassword } from './auth.js';
+import { authenticate, authenticateAdmin, hasPassword, hubPerson, verifyPassword } from './auth.js';
 import { limitAttempts } from './ratelimit.js';
 import { audit } from './audit.js';
 import { maintenanceOn, maintenanceMessage, setting } from './settings.js';
-import { sendBranded, smtpConfigured } from './mail.js';
+import { mailWorking, sendBranded, smtpConfigured } from './mail.js';
 import { logError } from './errors.js';
 import { deleteReportObject } from './backup.js';
 import * as pages from './pages.js';
+import { queueEvent } from './outbox.js';
+import { ideaTodo } from './ideas.js';
 import { checkForm, noteRefusal } from './botcheck.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
@@ -36,12 +38,21 @@ export function notifyAdmin(subject, text) {
   sendBranded({ to, subject, heading: subject, paragraphs: text.split('\n\n'), reason: 'You get it because your address is under "Send alerts to" on Site settings.' }).catch((e) => logError('job', e, { job: 'support message email' }));
 }
 
-async function saveMessage({ kind, user, name, email, text, page = '', version = '', errorId = null }) {
+/** A message as the Network Manager sees it (HUB_INTEGRATION.md section 2). */
+export const hubMessage = (m) => ({
+  id: m.id, kind: m.kind === 'problem' ? 'problem' : 'contact', name: m.name, email: m.email, subject: m.text.split('\n')[0].slice(0, 80),
+  status: m.status, page: m.page || null, version: m.version || null, error_id: m.error_id ? String(m.error_id) : null, created_at: m.created_at,
+});
+
+async function saveMessage({ kind, user, name, email, text, page = '', version = '', errorId = null, screenshot = null }) {
   const { rows } = await query(
-    `INSERT INTO support_messages (kind, user_id, name, email, text, page, version, error_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    `INSERT INTO support_messages (kind, user_id, name, email, text, page, version, error_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
     [kind, user?.id || null, name, email, text, page, version, errorId]);
+  if (screenshot) await query('INSERT INTO support_screenshots (message_id, mime, data) VALUES ($1,$2,$3)', [rows[0].id, screenshot.mime, screenshot.data]);
+  if (kind === 'idea') await queueEvent('idea.suggested', { ...ideaTodo(rows[0]), ...hubPerson(user) });
+  else await queueEvent(kind === 'problem' ? 'problem.reported' : 'message.new', { ...hubMessage(rows[0]), text, ...hubPerson(user) });
   const label = { contact: 'Message', problem: 'Problem report', idea: 'Idea' }[kind];
-  notifyAdmin(`${label} from ${name || email || 'a user'} (Mileage Tracker)`, `${text}\n\n${[name, email, page && `page ${page}`, version && `version ${version}`].filter(Boolean).join(' · ')}`);
+  notifyAdmin(`${label} from ${name || email || 'a user'} (Mileage Tracker)`, `${text}\n\n${[name, email, page && `page ${page}`, version && `version ${version}`, screenshot && 'with a screenshot (Settings, Help and your data, Messages from people)'].filter(Boolean).join(' · ')}`);
   return rows[0].id;
 }
 
@@ -65,12 +76,25 @@ api.post('/api/contact', async (req) => {
 
 // ───────────────────────── Report a problem, Suggest an idea ─────────────────────────
 
+/** The optional screenshot on a problem report: base64 of a JPEG, PNG or WebP, checked by its first bytes. */
+function readScreenshot(value) {
+  if (!value) return null;
+  if (typeof value !== 'string' || value.length > 4 * 1024 * 1024) throw new HttpError(413, 'That screenshot is too large. Try a smaller one.');
+  const data = Buffer.from(value, 'base64');
+  const mime = data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? 'image/jpeg'
+    : data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'image/png'
+      : data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : null;
+  if (!mime) throw new HttpError(400, 'The screenshot has to be a JPEG, PNG or WebP picture');
+  return { mime, data };
+}
+
 api.post('/api/feedback', async (req) => {
   const me = await authenticate(req);
   const kind = req.body.kind === 'idea' ? 'idea' : 'problem';
   await limitAttempts(`feedback:${me.id}`, FEEDBACK_LIMIT);
   const text = clip(req.body.text, 4000).trim();
   if (!text) throw new HttpError(400, kind === 'idea' ? 'Describe your idea first' : 'Say what went wrong first');
+  const screenshot = kind === 'problem' ? readScreenshot(req.body.screenshot) : null;
   // The error this person had in the last 10 minutes, if any, so the report can be matched to it.
   let errorId = null;
   if (kind === 'problem') {
@@ -80,7 +104,7 @@ api.post('/api/feedback', async (req) => {
   }
   const id = await saveMessage({
     kind, user: me, name: me.display_name, email: me.email || (EMAIL_RE.test(me.username) ? me.username : ''), text,
-    page: clip(req.body.page, 100), version: clip(req.body.version || VERSION, 20), errorId,
+    page: clip(req.body.page, 100), version: clip(req.body.version || VERSION, 20), errorId, screenshot,
   });
   return { ok: true, id, errorId };
 });
@@ -105,7 +129,8 @@ api.post('/api/feedback/:id/me-too', async (req) => {
     if (ins.rowCount) await c.query('UPDATE support_messages SET me_too = me_too + 1 WHERE id=$1', [req.params.id]);
     return true;
   });
-  const { rows } = await query('SELECT me_too FROM support_messages WHERE id=$1', [req.params.id]);
+  const { rows } = await query('SELECT * FROM support_messages WHERE id=$1', [req.params.id]);
+  if (out) await queueEvent('todo.changed', { ...ideaTodo(rows[0]), change: 'me_too' });
   return { ok: true, meToo: rows[0].me_too, added: !!out };
 });
 
@@ -113,49 +138,70 @@ api.post('/api/feedback/:id/me-too', async (req) => {
 
 const messageOut = (r) => ({
   id: r.id, kind: r.kind, name: r.name, email: r.email, text: r.text, page: r.page, version: r.version, errorId: r.error_id,
-  status: r.status, meToo: r.me_too, reply: r.reply, createdAt: r.created_at, user: r.username || null,
+  status: r.status, meToo: r.me_too, reply: r.reply, createdAt: r.created_at, user: r.username || null, hasScreenshot: !!r.has_screenshot,
 });
 
 api.get('/api/admin/messages', async (req) => {
   await authenticateAdmin(req);
   const status = req.url.searchParams.get('status');
   const { rows } = await query(
-    `SELECT m.*, u.username FROM support_messages m LEFT JOIN users u ON u.id = m.user_id
+    `SELECT m.*, u.username, EXISTS (SELECT 1 FROM support_screenshots s WHERE s.message_id = m.id) AS has_screenshot FROM support_messages m LEFT JOIN users u ON u.id = m.user_id
      WHERE ($1::text IS NULL OR m.status = $1) ORDER BY m.created_at DESC LIMIT 200`, [STATUSES.includes(status) ? status : null]);
   return { messages: rows.map(messageOut) };
+});
+
+api.get('/api/admin/messages/:id/screenshot', async (req, res) => {
+  await authenticateAdmin(req);
+  const { rows } = UUID_RE.test(req.params.id) ? await query('SELECT mime, data FROM support_screenshots WHERE message_id=$1', [req.params.id]) : { rows: [] };
+  if (!rows[0]) throw new HttpError(404, 'That report has no screenshot');
+  sendBytes(res, rows[0].mime, rows[0].data);
 });
 
 api.post('/api/admin/messages/:id/status', async (req) => {
   const admin = await authenticateAdmin(req);
   if (!UUID_RE.test(req.params.id) || !STATUSES.includes(req.body.status)) throw new HttpError(400, 'Choose a status');
-  const { rowCount } = await query('UPDATE support_messages SET status=$2 WHERE id=$1', [req.params.id, req.body.status]);
-  if (!rowCount) throw new HttpError(404, 'Not found');
-  await audit(admin, 'support.status', { target: req.params.id, detail: { status: req.body.status }, ip: req.ip });
+  await setMessageStatus(req.params.id, req.body.status, admin, req.ip);
   return { ok: true };
 });
+
+export async function setMessageStatus(id, status, admin, ip) {
+  const { rows } = await query('UPDATE support_messages SET status=$2 WHERE id=$1 RETURNING *', [id, status]);
+  if (!rows[0]) throw new HttpError(404, 'There is no message with that id');
+  await queueEvent(rows[0].kind === 'idea' ? 'todo.changed' : 'message.updated', { ...(rows[0].kind === 'idea' ? ideaTodo(rows[0]) : hubMessage(rows[0])), change: 'status' });
+  await audit(admin, 'support.status', { target: id, detail: { status }, ip });
+  return rows[0];
+}
 
 /** The reply goes by email in the app's name, and is kept with the message. */
 api.post('/api/admin/messages/:id/reply', async (req) => {
   const admin = await authenticateAdmin(req);
   const text = clip(req.body.text, 4000).trim();
   if (!UUID_RE.test(req.params.id) || !text) throw new HttpError(400, 'Write a reply first');
-  const { rows } = await query('SELECT * FROM support_messages WHERE id=$1', [req.params.id]);
+  await replyToMessage(req.params.id, text, admin, req.ip);
+  return { ok: true };
+});
+
+/** Email a reply in the app's name and keep it with the message. Used here and by the Network Manager (hub.js). */
+export async function replyToMessage(id, text, admin, ip) {
+  const { rows } = await query('SELECT * FROM support_messages WHERE id=$1', [id]);
   const m = rows[0];
-  if (!m) throw new HttpError(404, 'Not found');
+  if (!m) throw new HttpError(404, 'There is no message with that id');
   if (!m.email) throw new HttpError(409, 'This message has no email address to reply to');
   if (!smtpConfigured()) throw new HttpError(409, 'Email is not set up on this server (Settings, Site settings)');
   await sendBranded({
     to: m.email, subject: 'Re: your message to Mileage Tracker', heading: 'A reply to your message',
     paragraphs: [text, `Your message: ${m.text}`], reason: 'You get it because you wrote to us through Mileage Tracker.',
   });
-  await query(`UPDATE support_messages SET reply=$2, status='answered' WHERE id=$1`, [m.id, text]);
-  await audit(admin, 'support.reply', { target: m.id, ip: req.ip });
-  return { ok: true };
-});
+  const { rows: [saved] } = await query(`UPDATE support_messages SET reply=$2, status='answered', thread = thread || $3::jsonb WHERE id=$1 RETURNING *`,
+    [m.id, text, JSON.stringify([{ from: 'team', text, at: new Date().toISOString(), by: admin.username }])]);
+  await queueEvent(m.kind === 'idea' ? 'todo.changed' : 'message.updated', { ...(m.kind === 'idea' ? ideaTodo(saved) : hubMessage(saved)), change: 'reply' });
+  await audit(admin, 'support.reply', { target: m.id, ip });
+  return saved;
+}
 
 // ───────────────────────── Announcements ─────────────────────────
 
-const activeAnnouncements = async () => (await query(
+export const activeAnnouncements = async () => (await query(
   `SELECT id, text, level FROM announcements WHERE until_at IS NULL OR until_at > now() ORDER BY created_at DESC LIMIT 5`)).rows;
 
 /** The banner, and a notice when the legal copy changed in an important way (people see it once per version). */
@@ -168,15 +214,19 @@ api.get('/api/admin/announcements', async (req) => {
 });
 api.post('/api/admin/announcements', async (req) => {
   const admin = await authenticateAdmin(req);
-  const text = clip(req.body.text, 500).trim();
-  if (!text) throw new HttpError(400, 'Write the announcement first');
-  const until = req.body.until ? new Date(req.body.until) : null;
-  if (until && Number.isNaN(until.getTime())) throw new HttpError(400, 'That end date is not a date');
-  const level = req.body.level === 'warn' ? 'warn' : 'info';
-  const { rows } = await query('INSERT INTO announcements (text, level, until_at, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [text, level, until, admin.username]);
-  await audit(admin, 'announcement.create', { target: rows[0].id, ip: req.ip });
-  return { ok: true, id: rows[0].id };
+  return { ok: true, id: await addAnnouncement(req.body, admin, req.ip) };
 });
+
+export async function addAnnouncement(body, admin, ip) {
+  const text = clip(body.text, 500).trim();
+  if (!text) throw new HttpError(400, 'Write the announcement first');
+  const until = body.until ? new Date(body.until) : null;
+  if (until && Number.isNaN(until.getTime())) throw new HttpError(400, 'That end date is not a date');
+  const level = ['warn', 'warning', 'important'].includes(body.level) ? 'warn' : 'info';
+  const { rows } = await query('INSERT INTO announcements (text, level, until_at, created_by) VALUES ($1,$2,$3,$4) RETURNING id', [text, level, until, admin.username]);
+  await audit(admin, 'announcement.create', { target: rows[0].id, ip });
+  return rows[0].id;
+}
 api.delete('/api/admin/announcements/:id', async (req) => {
   const admin = await authenticateAdmin(req);
   if (!UUID_RE.test(req.params.id)) throw new HttpError(404, 'Not found');
@@ -195,11 +245,16 @@ const sameKey = (given, wanted) => {
   return crypto.timingSafeEqual(a, b);
 };
 
-api.put('/api/hub/legal', async (req) => {
+/** The older way in, for the legal copy only: the bearer key HUB_API_KEY, for a server without the app key. */
+export function oldHubKeyOk(headers) {
   const wanted = (setting('HUB_API_KEY') || '').trim();
-  const header = String(req.headers.authorization || '');
-  if (!wanted || !header.startsWith('Bearer ') || !sameKey(header.slice(7), wanted)) throw new HttpError(401, 'Not allowed');
-  const docs = Array.isArray(req.body.documents) ? req.body.documents : [];
+  const header = String(headers.authorization || '');
+  return !!wanted && header.startsWith('Bearer ') && sameKey(header.slice(7), wanted);
+}
+
+/** Save the documents the Network Manager published. Returns how many. */
+export async function saveLegal(documents) {
+  const docs = Array.isArray(documents) ? documents : [];
   if (!docs.length || docs.length > 20) throw new HttpError(400, 'Send between 1 and 20 documents');
   for (const d of docs) {
     if (!['privacy', 'terms', 'cookies'].includes(d?.kind) || !clip(d.version, 40).trim() || !/^\d{4}-\d{2}-\d{2}/.test(String(d.effective)) || !String(d.html || '').trim()) {
@@ -214,8 +269,8 @@ api.put('/api/hub/legal', async (req) => {
         [d.kind, clip(d.version, 40).trim(), String(d.effective).slice(0, 10), d.important === true, String(d.html).slice(0, 200000)]);
     }
   });
-  return { ok: true, saved: docs.length };
-});
+  return docs.length;
+}
 
 /** The copy in force today for a page, or null to use the built-in text. */
 export async function currentLegal(kind) {
@@ -245,7 +300,8 @@ export async function currentStatus() {
     { name: 'Signing in', ok: dbOk && !maintenance },
     { name: 'Saving and syncing your journeys', ok: dbOk && !maintenance },
   ];
-  const state = !dbOk ? 'problem' : maintenance ? 'maintenance' : 'ok';
+  if (smtpConfigured()) checks.push({ name: 'Sending email', ok: mailWorking() });
+  const state = maintenance ? 'maintenance' : checks.every((c) => c.ok) ? 'ok' : 'problem';
   return { state, checkedAt: new Date().toISOString(), checks, announcements: announcements.map((a) => ({ text: a.text, level: a.level })), maintenance: maintenance ? maintenanceMessage() : null };
 }
 api.get('/api/public/status', async () => currentStatus());
@@ -283,13 +339,20 @@ api.get('/api/me/export', async (req) => {
 
 api.post('/api/me/delete', async (req) => {
   const me = await authenticate(req);
-  if (!(await verifyPassword(String(req.body.password || ''), me.password_hash))) throw new HttpError(400, 'That password is not right');
+  if (hasPassword(me)) {
+    if (!(await verifyPassword(String(req.body.password || ''), me.password_hash))) throw new HttpError(400, 'That password is not right');
+  } else {
+    // No password here (they joined with Tavvi.app): a fresh sign-in shows it's them.
+    const { rows } = await query("SELECT 1 FROM sessions WHERE id=$1 AND created_at > now() - interval '10 minutes'", [me.session_id]);
+    if (!rows[0]) throw new HttpError(403, 'Sign out, sign in again with Tavvi.app, then delete your account within 10 minutes.');
+  }
   if (req.body.confirm !== 'DELETE') throw new HttpError(400, 'Type DELETE to confirm');
   if (me.is_admin) {
     const { rows } = await query('SELECT count(*)::int AS n FROM users WHERE is_admin AND is_active AND id <> $1', [me.id]);
     if (!rows[0].n) throw new HttpError(409, 'You are the only administrator. Make someone else an administrator first.');
   }
   const archives = await rowsOf('SELECT object_key FROM report_archives WHERE user_id=$1', me.id);
+  await query('DELETE FROM support_screenshots WHERE message_id IN (SELECT id FROM support_messages WHERE user_id=$1)', [me.id]);
   // Everything of theirs goes with the row (every table points at users with ON DELETE CASCADE); their messages stay, unlinked.
   await query('DELETE FROM sessions WHERE user_id=$1', [me.id]);
   await query('DELETE FROM users WHERE id=$1', [me.id]);

@@ -45,6 +45,13 @@ const SUITES = [
     file: 'signup.test.mjs', db: 'mileage_test_signup', port: 3191,
     env: { ...admin, TRUST_PROXY: 'true', APP_URL: 'http://127.0.0.1:3191', SMTP_HOST: '127.0.0.1', SMTP_PORT: '3198', SMTP_FROM: 'Mileage <mileage@example.com>' }, clientDir: clientDir(),
   },
+  {
+    file: 'tavvi.test.mjs', db: 'mileage_test_tavvi', port: 3192,
+    env: {
+      ...admin, UPDATE_DIR: updateDir(), APP_URL: 'http://127.0.0.1:3192', TAVVI_PORT: '3293', TAVVI_ISSUER: 'http://127.0.0.1:3293', TAVVI_API_URL: 'http://127.0.0.1:3293/v1', TAVVI_APP_KEY: 'tk_mileage_test',
+      SMTP_HOST: '127.0.0.1', SMTP_PORT: '3199', SMTP_FROM: 'Mileage <mileage@example.com>', SIGN_IN_MODE: 'both',
+    }, clientDir: clientDir(),
+  },
   { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,

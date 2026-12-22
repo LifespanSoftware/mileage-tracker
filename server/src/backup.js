@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { queueEvent } from './outbox.js';
 import { query, migrate } from './db.js';
 import { HttpError } from './http.js';
 import { logError } from './errors.js';
@@ -254,6 +255,14 @@ export async function pruneBackups() {
 }
 
 /** Dump the whole database (pg_dump custom format, compressed) and store it in each target. */
+/** Tell the Network Manager how a backup went. */
+const announce = (results) => {
+  const bad = results.filter((r) => r.status !== 'ok');
+  return queueEvent(bad.length ? 'backup.failed' : 'backup.finished', {
+    file: results[0]?.filename, size: results[0]?.size ?? null, places: results.map((r) => r.target), message: bad.map((r) => `${r.target}: ${r.error}`).join('; '),
+  });
+};
+
 export async function runBackup({ targets = defaultTargets(), createdBy = 'schedule', prune = true } = {}) {
   // Millisecond timestamp plus a random suffix: names sort chronologically and can never collide.
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23);
@@ -269,6 +278,7 @@ export async function runBackup({ targets = defaultTargets(), createdBy = 'sched
       await record(row);
       results.push(row);
     }
+    await announce(results);
     return results;
   }
   const size = (await fsp.stat(tmp)).size;
@@ -312,6 +322,7 @@ export async function runBackup({ targets = defaultTargets(), createdBy = 'sched
     }
   }
   await fsp.unlink(tmp).catch(() => {});
+  await announce(results);
   return results;
 }
 

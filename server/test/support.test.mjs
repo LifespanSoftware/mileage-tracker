@@ -52,6 +52,15 @@ r = await call('GET', '/api/admin/messages', null, admin);
 const prob = r.j.messages.find((m) => m.kind === 'problem');
 ok(prob && prob.page === 'fuel' && prob.version === '1.2.12' && prob.errorId, 'the report keeps page, version and error id');
 
+// ── The optional screenshot ──
+const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest')]);
+const shot = await call('POST', '/api/feedback', { kind: 'problem', text: 'See the picture', screenshot: png.toString('base64') }, ann);
+ok(shot.s === 200 && (await call('GET', '/api/admin/messages', null, admin)).j.messages.find((m) => m.id === shot.j.id).hasScreenshot, 'a report can carry a screenshot');
+const pic = await fetch(`${B}/api/admin/messages/${shot.j.id}/screenshot`, { headers: { authorization: `Bearer ${admin}` } });
+ok(pic.headers.get('content-type') === 'image/png' && Buffer.from(await pic.arrayBuffer()).equals(png), 'an admin opens it');
+ok((await call('GET', `/api/admin/messages/${shot.j.id}/screenshot`, null, ann)).s === 403, 'nobody else can');
+ok((await call('POST', '/api/feedback', { kind: 'problem', text: 'x', screenshot: Buffer.from('<svg onload=alert(1)>').toString('base64') }, ann)).s === 400, 'something that is not a picture is refused');
+
 // Ideas and "me too".
 r = await call('POST', '/api/feedback', { kind: 'idea', text: 'Dark mode' }, ann);
 const ideaId = r.j.id;

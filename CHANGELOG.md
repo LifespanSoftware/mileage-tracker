@@ -7,6 +7,48 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.14] - 2026-12-22
+
+### Added
+
+- **Sign in with Tavvi.app Account.** Site settings → Tavvi.app has the app key, a Test button (what is switched on and the
+  addresses to enter in the Network Manager) and how people sign in: password here (as before), both, or Tavvi.app only.
+  An existing account is linked by its confirmed email address after its password is given once, and keeps that password.
+  Blocking or signing out at Tavvi.app works here too, and administrators need two-step sign-in there. With Tavvi.app
+  only, an administrator can still get in with a password at the site address followed by `/#local`.
+- **Your Lifespan apps** and links to your account and messages, on Settings, for people who use a Tavvi.app account. Saving
+  your name here changes it there too and says so.
+- **Network Manager.** With the app key set, the Network Manager reads and answers this app's messages, problem reports,
+  ideas, errors, activity, approvals, jobs, backups, updates, users, switches, checklist and legal pages through
+  `/api/hub`, and gets events within a minute (kept and sent again if it can't be reached).
+- **Report a problem** can carry a screenshot, which admins download from Messages from people.
+- **Pictures** on `/welcome` come from cdn.tavvi.app once Pictures is switched on for the app, and the page has a
+  canonical link, a sharing card and structured data.
+- **Claude connector:** `error_groups`, `server_log`, `notifications`, `probe` and `run_checks`, and requests to run a job, switch
+  maintenance mode or resolve an error.
+- Automatic accessibility checks (WCAG 2.2 AA) of the public pages and main screens in the browser test, light and dark.
+
+### Changed
+
+- "Forgot your password?" has the same check that you are a person as the sign-up form, once the network is set up.
+- The status page also says whether email is being sent.
+- Deleting an account that has no password here needs a sign-in within the last 10 minutes instead.
+- The one Tavvi.app key replaces the Knowledge Bank address and hub key; those still work until it is set.
+
+### Fixed
+
+- Small links on Settings and the grey text on Status in dark mode met the accessibility checks only just or not at all.
+
+### Try it
+
+- Site settings → Tavvi.app: save the app key and press Test Tavvi.app; it names the app, what is switched on and the addresses to enter.
+- Set "How people sign in" to Both, sign out, and use Sign in with Tavvi.app Account: your password is asked for once and your journeys are there.
+- Settings → Tavvi.app account lists your other Lifespan apps; change your name under Your details and it says it was saved there too.
+- Settings → Help and your data → Report a problem: add a screenshot and send; an admin can download it under Messages from people.
+- In the Network Manager, open Mileage Tracker: the report you sent, the last backup and the scheduled jobs are there.
+- Open /status while signed out: it lists signing in, saving and sending email.
+- Settings → Help and your data: Download my data saves a file with your journeys.
+
 ## [1.2.13] - 2026-12-21
 
 ### Added

@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.13-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.14-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -83,6 +83,7 @@ All settings are read from `.env` (see `.env.example` for the full list with def
 | `BACKUP_TIME` | no | `02:00` | Daily backup time, or `off` |
 | `BACKUP_KEEP` | no | `30` | Backups kept per location, until an admin sets the number in Settings → Backups |
 | `KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY` | no | — | The owner's Knowledge Bank and this app's hub key from it. Turns on feedback, `remember` and "Read it with AI" (see [Knowledge Bank](#knowledge-bank)). Can be set in Site settings instead |
+| `TAVVI_APP_KEY`, `SIGN_IN_MODE`, `TAVVI_ADMIN_TWO_STEP`, `TAVVI_CLIENT_ID`, `TAVVI_API_URL` | no | sign-in `local`, client `mileage`, `https://api.tavvi.app` | This app's key from the Network Manager and how people sign in (`local`, `both`, `tavvi`). See [Tavvi.app](#tavviapp). Can be set in Site settings instead |
 | `S3_BUCKET`, `S3_PREFIX`, `S3_REGION`, `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE`, `S3_SSE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | only if using S3 | — | S3 (or S3-compatible) backup storage |
 
 \* `docker-compose.yml` builds `DATABASE_URL` for you from `POSTGRES_PASSWORD`; it only needs setting by hand when running the server outside Docker (see [Development](#development)).
@@ -177,9 +178,18 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 **Disconnecting.** Settings → Claude connector lists what is connected, by whom and when it was last used; Disconnect cuts it off at once. A connection also stops working if the administrator who made it is blocked or stops being an administrator. Restoring a backup disconnects Claude and puts requests and suggestions back to how they were at the time of the backup.
 
+## Tavvi.app
+
+One key joins the app to its owner's Tavvi.app network. In the Network Manager open Apps → Mileage Tracker, make an app key and switch on Sign-in, Hub, Memory, AI and Pictures. Save the key under Site settings → Tavvi.app, press **Test Tavvi.app** and enter the three addresses it shows (callback, sign-out, events) in the Network Manager. Then choose how people sign in: password here (default), both, or Tavvi.app only.
+
+- **Sign in with Tavvi.app Account.** An existing account is found by its confirmed email address and linked once its password is given. Someone new needs an invite (here or there), unless sign-up is open. Administrators need two-step sign-in at Tavvi.app, and nobody can skip two-step they switched on here.
+- **Locked out?** With Tavvi.app only, administrators can still use a password at `https://your-site/#local`, or make one with `npm run create-admin`.
+- **The hub.** The Network Manager calls `/api/hub` with a signature made from the same key, and the app sends it events every minute (Scheduled jobs → Send events to the Network Manager). Nothing is sent or answered without a key.
+- **What never leaves:** journeys, fuel, receipts, reports and problem-report screenshots.
+
 ## Knowledge Bank
 
-The app can join the owner's Knowledge Bank, the shared memory and AI hub used by the other Lifespan apps. Set its address and this app's hub key in Settings → Site settings → Knowledge Bank (or `KNOWLEDGE_BANK_URL` and `KNOWLEDGE_BANK_KEY`) and press **Test the Knowledge Bank**: it says which app the key belongs to and whether Claude is available through the hub.
+The app can join the owner's Knowledge Bank, the shared memory and AI hub used by the other Lifespan apps. With a [Tavvi.app](#tavviapp) key set this works by itself. Otherwise, set its address and this app's hub key in Settings → Site settings → Knowledge Bank (or `KNOWLEDGE_BANK_URL` and `KNOWLEDGE_BANK_KEY`) and press **Test the Knowledge Bank**: it says which app the key belongs to and whether Claude is available through the hub.
 
 - **Feedback.** When an admin approves or rejects something Claude asked for, or marks one of Claude's suggestions as added, the bank is told, so Claude learns what the owner wants.
 - **Remember.** The connector's `remember` tool (needs "Let Claude suggest and request changes") keeps a lasting preference, fact or lesson in the bank.
@@ -259,7 +269,7 @@ All three run on every push and pull request (`.github/workflows/ci.yml`).
 ### Project layout
 
 ```
-server/            Node API (built-in http, scrypt passwords, signed tokens; depends only on pg and nodemailer)
+server/            Node API (built-in http, scrypt passwords, signed tokens; uses pg, nodemailer and the Tavvi.app sign-in client in server/vendor)
   src/api.js       Login, users, sync, backups endpoints
   src/totp.js      Authenticator-app codes for two-step sign-in
   src/webauthn.js  Passkey (WebAuthn) checks, using Node's crypto
@@ -273,6 +283,11 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; dep
   src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
   src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
   src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
+  src/tavvi.js     Sign in with Tavvi.app Account, change events, your other apps
+  src/tavviapi.js  The one key and address for the Tavvi.app network
+  src/hub.js       /api/hub, which the Network Manager calls
+  src/outbox.js    Events waiting to go to the Network Manager
+  src/pictures.js  The welcome page's pictures on cdn.tavvi.app
   src/settings.js  Site settings saved in the app, secrets encrypted; maintenance mode; feature flags
   src/alerts.js    Admin alerts: the bell and email
   src/knowledgebank.js  Knowledge Bank: test, feedback, remember, and whether AI is available through the hub
@@ -330,7 +345,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.13","database":1}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.14","database":1}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

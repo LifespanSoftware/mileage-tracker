@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { query } from './db.js';
 import { HttpError } from './http.js';
+import { active, count } from './usage.js';
 
 const scrypt = promisify(crypto.scrypt);
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
@@ -76,6 +77,8 @@ export async function startSession(user, req) {
   const { rows } = await query(
     'INSERT INTO sessions (user_id, token_version, device, ip) VALUES ($1,$2,$3,$4) RETURNING id',
     [user.id, user.token_version, deviceName(req.headers?.['user-agent']).slice(0, 100), String(req.ip || '').slice(0, 100)]);
+  count('signins');
+  active(user.id);
   return signToken(user, rows[0].id);
 }
 
@@ -95,6 +98,7 @@ export async function authenticate(req) {
   // or "Sign out other devices" is used. A token whose session was signed out doesn't.
   if (payload.sid && (!user.session_id || user.session_revoked)) throw new HttpError(401, 'Please log in again');
   if (user.session_id && Date.now() - new Date(user.session_seen) > SEEN_EVERY_MS) {
+    active(user.id);
     await query('UPDATE sessions SET last_seen_at=now(), ip=$2 WHERE id=$1', [user.session_id, String(req.ip || '').slice(0, 100)]);
   }
   return user;
@@ -105,6 +109,14 @@ export async function authenticateAdmin(req) {
   if (!user.is_admin) throw new HttpError(403, 'Admins only');
   return user;
 }
+
+/** Someone who joined with Tavvi.app has no password here. */
+export const hasPassword = (u) => String(u.password_hash).startsWith('scrypt$');
+/** What password_hash holds for them: no password matches it. */
+export const NO_PASSWORD = 'none';
+
+/** Who sent something, for the Network Manager: their Tavvi.app id when they have one, so replies show in their Messages there. */
+export const hubPerson = (u) => (u?.tavvi_sub ? { tavvi_sub: u.tavvi_sub } : {});
 
 export function publicUser(u) {
   return {
@@ -119,6 +131,8 @@ export function publicUser(u) {
     twoFactor: !!u.totp_enabled,
     invitePending: !!u.invited_at,
     pendingApproval: !!u.pending_approval,
+    hasPassword: hasPassword(u),
+    tavviLinked: !!u.tavvi_sub,
     emailConfirmed: u.email_confirmed !== false,
     createdAt: u.created_at,
   };

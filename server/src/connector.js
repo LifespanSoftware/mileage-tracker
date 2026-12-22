@@ -13,6 +13,8 @@ import { limitAttempts } from './ratelimit.js';
 import { audit } from './audit.js';
 import { logError } from './errors.js';
 import { appUrl, mailConfigured } from './mail.js';
+import { takeHandoff } from './tavvi.js';
+import { signInMode } from './settings.js';
 import { getKeep, backupSchedule, defaultTargets, s3Configured } from './backup.js';
 import { requestChange, decideChange, changeOut } from './changes.js';
 import { needsAttention, checklist, markLine, featureList } from './admin.js';
@@ -21,7 +23,9 @@ import { alertOut } from './alerts.js';
 import { updateStatus } from './updates.js';
 import { serverLog } from './serverlog.js';
 import { parseSteps, probe, saveCheck, runChecks } from './checks.js';
-import { feedback, remember as kbRemember, configured as kbConfigured } from './knowledgebank.js';
+import { queueEvent } from './outbox.js';
+import { changeTodo, suggestionTodo } from './ideas.js';
+import { remember as kbRemember, configured as kbConfigured } from './knowledgebank.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')).version;
 const sha256 = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
@@ -124,6 +128,7 @@ const page = (title, body) => `<!doctype html>
   label { display: block; font-weight: 600; font-size: .9rem; margin: 1rem 0 .3rem; }
   input { box-sizing: border-box; width: 100%; font: inherit; padding: .7rem .8rem; border: 1px solid #c9ced2; border-radius: 10px; background: #fff; color: inherit; }
   button { width: 100%; margin-top: 1.25rem; font: inherit; font-weight: 700; padding: .8rem; border: 0; border-radius: 10px; background: #1d5aa6; color: #fff; cursor: pointer; }
+  .tavvi { display: block; text-align: center; font-weight: 700; padding: .8rem; border-radius: 10px; background: #1d5aa6; color: #fff; text-decoration: none; }
   .box { background: #e6eefa; border-radius: 10px; padding: .75rem .9rem; margin: 1rem 0; }
   .error { background: #fbe9e7; border-left: 4px solid #c63b2e; border-radius: 10px; padding: .75rem .9rem; margin: 1rem 0; }
   @media (prefers-color-scheme: dark) {
@@ -138,6 +143,8 @@ const AUTH_FIELDS = ['response_type', 'client_id', 'redirect_uri', 'code_challen
 
 function signInPage(res, params, client, { error = '', askCode = false, username = '' } = {}) {
   const host = parseRedirect(params.redirect_uri).host;
+  const mode = signInMode();
+  const again = `/oauth/authorize?${new URLSearchParams(AUTH_FIELDS.filter((k) => params[k] !== undefined).map((k) => [k, params[k]]))}`;
   const hidden = AUTH_FIELDS.filter((k) => params[k] !== undefined).map((k) => `<input type="hidden" name="${k}" value="${esc(params[k])}">`).join('');
   sendHtml(res, error ? 401 : 200, page('Connect Claude to Mileage Tracker', `
     <h1>Connect to Mileage Tracker</h1>
@@ -149,14 +156,15 @@ function signInPage(res, params, client, { error = '', askCode = false, username
     </ul>
     <p class="muted">It can't see anyone's journeys, fuel or receipts, and it never sees your password. You can disconnect it at any time in Settings, Claude connector. Only administrators can connect.</p>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
-    <form method="post" action="/oauth/authorize">${hidden}
+    ${mode === 'local' ? '' : `<p><a class="tavvi" href="/auth/tavvi/start?next=${esc(encodeURIComponent(again))}">Sign in with Tavvi.app and connect</a></p>`}
+    ${mode === 'tavvi' ? '' : `<form method="post" action="/oauth/authorize">${hidden}
       <label for="u">Email or username</label>
       <input id="u" name="username" type="email" value="${esc(username)}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       <label for="p">Password</label>
       <input id="p" name="password" type="password" autocomplete="current-password" required>
       ${askCode ? '<label for="c">Code from your authenticator app</label><input id="c" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" autofocus>' : ''}
       <button type="submit">Sign in and connect</button>
-    </form>`), { formAction: parseRedirect(params.redirect_uri).origin });
+    </form>`}`), { formAction: parseRedirect(params.redirect_uri).origin });
 }
 
 /** Checks the parts of an authorization request that must never be answered with a redirect. */
@@ -183,10 +191,13 @@ async function authorize(req, res, params, ip) {
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(String(params.code_challenge ?? '')) || (params.code_challenge_method ?? 'S256') !== 'S256') {
     return redirectBack(res, params, { error: 'invalid_request', error_description: 'A PKCE code_challenge with method S256 is required' });
   }
-  if (req.method === 'GET') return signInPage(res, params, client);
-
   let outcome;
-  try {
+  if (req.method === 'GET') {
+    if (!params.tavvi_code) return signInPage(res, params, client);
+    // Back from Tavvi.app: the sign-in is already done.
+    const user = await takeHandoff(req.headers, params.tavvi_code, 'connector');
+    outcome = user ? { user } : { error: 'That sign-in has run out. Try again.' };
+  } else try {
     outcome = await checkSignIn({ username: params.username, password: params.password, code: params.code, ip });
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
@@ -560,8 +571,9 @@ const TOOLS = [
       if (!['improvement', 'feedback', 'bug'].includes(kind)) throw new HttpError(400, 'kind must be improvement, feedback or bug');
       const { rows: [{ n }] } = await query("SELECT count(*)::int AS n FROM suggestions WHERE status='new'");
       if (n >= 100) throw new HttpError(400, 'There are already 100 suggestions waiting. Let the owner work through those first.');
-      const { rows } = await query('INSERT INTO suggestions (kind, title, detail, suggested_by) VALUES ($1,$2,$3,$4) RETURNING id',
+      const { rows } = await query('INSERT INTO suggestions (kind, title, detail, suggested_by) VALUES ($1,$2,$3,$4) RETURNING *',
         [kind, t, String(detail ?? '').trim().slice(0, 4000), conn.label]);
+      await queueEvent('idea.suggested', suggestionTodo(rows[0]));
       return { id: Number(rows[0].id), saved: true, next: 'The owner sees it in Settings, Claude connector. From the repository, add it to ROADMAP.md and then call mark_suggestion_added.' };
     },
   },
@@ -596,8 +608,9 @@ const TOOLS = [
     description: 'Record that a suggestion is now in ROADMAP.md in the repository, so it is not added twice. Only call this after the roadmap change has actually been made.',
     inputSchema: obj({ id: { type: 'integer' } }, ['id']),
     async run({ id }) {
-      const { rows } = await query("UPDATE suggestions SET status='added', updated_at=now() WHERE id=$1 AND status='new' RETURNING id", [Number(id) || 0]);
+      const { rows } = await query("UPDATE suggestions SET status='added', updated_at=now() WHERE id=$1 AND status='new' RETURNING *", [Number(id) || 0]);
       if (!rows[0]) throw new HttpError(404, `There is no new suggestion with id ${id}`);
+      await queueEvent('todo.changed', { ...suggestionTodo(rows[0]), change: 'added_to_roadmap' });
       return { id: Number(rows[0].id), status: 'added' };
     },
   },
@@ -765,9 +778,9 @@ api.post('/api/connector/suggestions/:id/:action', async (req) => {
   await authenticateAdmin(req);
   const status = { dismiss: 'dismissed', added: 'added', reopen: 'new' }[req.params.action];
   if (!status) throw new HttpError(404, 'Not found');
-  const { rows } = await query('UPDATE suggestions SET status=$2, updated_at=now() WHERE id=$1 RETURNING *', [Number(req.params.id) || 0, status]);
+  // Kept (added to the roadmap) or turned down: changeTodo tells the Knowledge Bank which, and the Network Manager.
+  if (!(await changeTodo(req.params.id, { status }))) throw new HttpError(404, 'Suggestion not found');
+  const { rows } = await query('SELECT * FROM suggestions WHERE id=$1', [Number(req.params.id) || 0]);
   if (!rows[0]) throw new HttpError(404, 'Suggestion not found');
-  // Kept (added to the roadmap) or turned down: tell the Knowledge Bank which.
-  if (status !== 'new') feedback(`Suggestion for Mileage Tracker: ${rows[0].title}. ${rows[0].detail || ''}`.trim(), status === 'added', { topic: 'suggestions' });
   return { suggestion: suggestionOut(rows[0]) };
 });

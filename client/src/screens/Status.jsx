@@ -86,9 +86,43 @@ export function StatusScreen({ back }) {
               <div><dt>Receipt photos</dt><dd>{data.counts.receiptPhotos}</dd></div>
             </dl>
           </section>
+          <Visitors />
         </>
       )}
     </div>
+  );
+}
+
+// ───────────────────────── Visitors and page speed ─────────────────────────
+
+const RATING = { good: 'Good', 'needs improvement': 'Could be better', poor: 'Slow' };
+const speedOf = (m, show) => (m ? `${show(m.p75)} (${RATING[m.rating].toLowerCase()})` : 'not measured yet');
+const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
+
+function Visitors() {
+  const { data, error } = useLoad('/admin/visitors');
+  return (
+    <section className="panel">
+      <h2 className="panel-title">Visitors and page speed</h2>
+      <p className="muted small">The last 28 days, as totals that never say who. Speed is what three visitors in four had, or better.</p>
+      {error && <p className="notice notice-warn">{error}</p>}
+      {data && !data.pages.length && <p className="muted">Nobody has been counted yet.</p>}
+      {data?.pages.length > 0 && (
+        <dl className="facts">
+          {data.pages.map((p) => (
+            <div key={`${p.page}-${p.device}`}>
+              <dt>{p.title}, {p.device}</dt>
+              <dd>
+                {plural(p.visits, 'visit')}{p.fromOutside > 0 && `, ${p.fromOutside} from other sites`}{' '}
+                <span className="muted small">
+                  Appears in {speedOf(p.lcp, seconds)}, answers a tap in {speedOf(p.inp, (v) => `${v} ms`)}, moves about {speedOf(p.cls, (v) => v)}
+                </span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
   );
 }
 

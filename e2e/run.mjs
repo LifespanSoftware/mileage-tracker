@@ -60,5 +60,11 @@ if (!process.env.ONLY || process.env.ONLY === 'network') {
   code ||= await withServer({ db: 'mileage_test_e2e_network', port: 3201, env: net, clientDir }, (base) =>
     run(process.execPath, [path.join(here, 'network.test.mjs')], { BASE: base, ...net }));
 }
+// A speed check of the main pages, and that a real page load is counted.
+if (!process.env.ONLY || process.env.ONLY === 'speed') {
+  const speed = { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3202' };
+  code ||= await withServer({ db: 'mileage_test_e2e_speed', port: 3202, env: speed, clientDir }, (base) =>
+    run(process.execPath, [path.join(here, 'speed.test.mjs')], { BASE: base, ...speed }));
+}
 bank.close();
 process.exit(code);

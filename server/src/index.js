@@ -11,6 +11,7 @@ import { loadSettings, maintenanceOn, maintenanceMessage } from './settings.js';
 import { writeUpdateConfig, startReady, noteUse } from './updates.js';
 import { authenticate } from './auth.js';
 import './admin.js';
+import './visitors.js';
 import { handleConnector } from './connector.js';
 import { logError } from './errors.js';
 import { handlePublic } from './support.js';

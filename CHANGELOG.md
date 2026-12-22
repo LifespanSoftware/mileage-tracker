@@ -31,6 +31,10 @@ and this project follows [Semantic Versioning](https://semver.org/).
   maintenance mode or resolve an error.
 - **Announcements** written in the Network Manager can be changed and ended there, can start later, and *Important* ones say so.
   A dismissed one comes back only when its words change.
+- **Visitors and page speed.** Status shows how often the welcome, sign-up, help, legal and app pages were opened in the last
+  28 days, on phones and computers, and how fast they felt to the people using them. They are daily totals that never say who:
+  no cookie, IP address or account is kept, and browsers that ask not to be tracked aren't counted. Claude can read them
+  with `page_speed`. A speed check of the main pages runs with the browser tests.
 - Automatic accessibility checks (WCAG 2.2 AA) of the public pages and main screens in the browser test, light and dark.
 
 ### Changed
@@ -43,6 +47,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The welcome page no longer jumps while its pictures load.
 - Small links on Settings and the grey text on Status in dark mode met the accessibility checks only just or not at all.
 
 ### Try it
@@ -58,6 +63,8 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Site settings no longer has a Knowledge Bank section; with the Tavvi.app key saved, "Read it with AI" is still offered on a receipt.
 - Network Manager → Apps → Mileage Tracker: switch on Network database. Site settings → Network database then says it answers; press Copy the data and see the rows counted.
 - Press Use the network database: the app restarts in about a minute, you are still signed in and your journeys are there. Backups says the Network Manager makes them now.
+- Open /welcome on your phone in a private window, then close it. Settings → Status → Visitors and page speed counts a visit to the Welcome page on a phone, and how quickly it appeared.
+- Open /welcome on your phone and reload: the words under the pictures don't jump down while they load.
 - Backups → Back up now, with the app on the network database: the new backup shows in Network Manager → Database → Backups.
 
 ## [1.2.13] - 2026-12-21

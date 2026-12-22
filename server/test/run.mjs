@@ -34,6 +34,7 @@ function clientDir() {
 }
 const SUITES = [
   { file: 'api.test.mjs', db: 'mileage_test_api', port: 3181, env: admin },
+  { file: 'visitors.test.mjs', db: 'mileage_test_visitors', port: 3189, env: admin },
   { file: 'fuel.test.mjs', db: 'mileage_test_fuel', port: 3182, env: { ADMIN_PASSWORD: 'first-admin-pass' } },
   { file: 'vehicles.test.mjs', db: 'mileage_test_vehicles', port: 3183, env: admin },
   { file: 'connector.test.mjs', db: 'mileage_test_connector', port: 3185, env: { ...admin, UPDATE_DIR: updateDir() } },

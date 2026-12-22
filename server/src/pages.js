@@ -1,5 +1,5 @@
-// The public pages: help, privacy, terms, cookies, accessibility and status. Plain HTML with no scripts (the
-// security policy allows none from outside), so they work for anyone without signing in. Pure functions: no database here.
+// The public pages: help, privacy, terms, cookies, accessibility and status. Plain HTML whose only scripts
+// are the page counter (client/public/speed.js) and, on forms, the robot check, so they work for anyone without signing in. Pure functions: no database here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ export const footer = (version = VERSION) => `<footer><p><strong>Lifespan Softwa
 /** Every public page's frame: skip link, title, the foot. `index: true` lets search engines in (the landing page only). */
 export function shell(title, body, { index = false, back = true, description = '', head = '' } = {}) {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="${index ? 'index, follow' : 'noindex, nofollow'}">${description ? `<meta name="description" content="${esc(description)}">` : ''}<link rel="icon" href="/icon.svg" type="image/svg+xml">${head}<title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
+<meta name="robots" content="${index ? 'index, follow' : 'noindex, nofollow'}">${description ? `<meta name="description" content="${esc(description)}">` : ''}<link rel="icon" href="/icon.svg" type="image/svg+xml">${head}<script src="/speed.js" defer></script><title>${esc(title)} · Mileage Tracker</title><style>${CSS}</style></head>
 <body><a href="#main" style="position:absolute;left:-999px">Skip to the content</a><main id="main">
 ${back ? '<nav class="top"><a href="/">← Back to Mileage Tracker</a></nav>' : ''}
 <h1>${esc(title)}</h1>${body}
@@ -71,7 +71,7 @@ export function landingPage({ signup, pictures = { icon: '/icon-512.png', log: '
 <p>${cta}</p>
 <h2>What it does</h2>
 <ul><li>Log a journey with the miles, or the start and end of the odometer.</li><li>Keep fuel purchases with a photo of the receipt.</li><li>Set your rate per mile for each period, for as many vehicles as you drive.</li><li>Make the month's claim as a PDF or CSV.</li></ul>
-<p><img src="${esc(pictures.log)}" alt="The Log screen, where a journey is entered" width="320" loading="lazy"> <img src="${esc(pictures.journeys)}" alt="The list of journeys" width="320" loading="lazy"> <img src="${esc(pictures.report)}" alt="A monthly claim report" width="320" loading="lazy"></p>
+<p><img src="${esc(pictures.log)}" alt="The Log screen, where a journey is entered" width="320" height="693" loading="lazy"> <img src="${esc(pictures.journeys)}" alt="The list of journeys" width="320" height="693" loading="lazy"> <img src="${esc(pictures.report)}" alt="A monthly claim report" width="320" height="693" loading="lazy"></p>
 <h2>How it works</h2>
 <ol><li><strong>Sign up</strong> and confirm your email address.</li><li><strong>Log</strong> each journey as you go. It works offline.</li><li><strong>Claim</strong>: open Report, pick the month, and send the PDF.</li></ol>
 <h2>Questions and answers</h2>
@@ -134,6 +134,7 @@ export function thanksPage(ok, text) {
 export const DEFAULT_LEGAL = {
   privacy: `<h2>What we keep</h2><p>Mileage Tracker keeps your account (username, name, optional email address, and the way you sign in), the journeys, fuel purchases, receipt photos, vehicles and rates you enter, and a record of when you signed in and from which device.</p>
 <h2>Why</h2><p>To work out your mileage claims and keep them on your devices. Nothing is used for advertising and nothing is sold.</p>
+<h2>Page visits and page speed</h2><p>We count how often each kind of page is opened, whether on a phone or a computer, whether from another site, and how quickly it appeared, as daily totals. No cookie, IP address, account or page address is kept with them, and browsers that ask not to be tracked are not counted. Speed totals are deleted after 90 days and visit totals after about 13 months.</p>
 <h2>Who sees it</h2><p>You, and the administrator of this installation. If your administrator turned on reading receipts with AI, the photo you choose is sent to an AI provider through the Knowledge Bank for that one request.</p>
 <h2>Your rights</h2><p>Download everything about you, or delete your account, from Settings → Help and your data. To ask anything else, <a href="/help">contact us</a>.</p>`,
   terms: `<h2>Using Mileage Tracker</h2><p>Mileage Tracker helps you record journeys and fuel and prepare mileage claims. You are responsible for checking that the figures are right before you submit a claim.</p>

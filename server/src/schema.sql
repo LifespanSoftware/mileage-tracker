@@ -439,7 +439,7 @@ CREATE TABLE IF NOT EXISTS active_days (
 );
 CREATE TABLE IF NOT EXISTS usage_counts (
   day   DATE NOT NULL,
-  name  TEXT NOT NULL,           -- signins, journeys_added, fuel_added, claims_archived
+  name  TEXT NOT NULL,           -- signins, journeys_added, fuel_added, claims_archived, visit:… and speed:… (visitors.js)
   count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, name)
 );

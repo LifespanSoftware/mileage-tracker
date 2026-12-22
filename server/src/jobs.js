@@ -16,6 +16,7 @@ import { checkEmailAuth } from './emailauth.js';
 import { queueEvent, queueOnce, sendOutbox, outboxState } from './outbox.js';
 import { appKey } from './tavviapi.js';
 import { tidyUsage } from './usage.js';
+import { tidyVisitors } from './visitors.js';
 import { uploadPictures } from './pictures.js';
 
 const HOUR = 3600 * 1000;
@@ -157,6 +158,7 @@ export const JOBS = [
              + (SELECT count(*) FROM e) + (SELECT count(*) FROM h) AS sign_in,
              (SELECT count(*) FROM f)::int AS errors, (SELECT count(*) FROM g)::int AS activity`, [SESSION_DAYS]);
       await tidyUsage();
+      await tidyVisitors();
       await query('DELETE FROM tavvi_seen_tokens WHERE expires_at < now()');
       await query('DELETE FROM tavvi_handoffs WHERE expires_at < now()');
       const parts = [];

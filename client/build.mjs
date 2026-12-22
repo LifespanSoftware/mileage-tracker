@@ -63,7 +63,7 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
 fs.writeFileSync(path.join(out, 'index.html'), html);
 
 const precache = ['/', '/index.html', ...outputs, ...fs.readdirSync(path.join(root, 'public')).map((f) => '/' + f)];
-const version = crypto.createHash('sha256').update(precache.join() + html).digest('hex').slice(0, 12);
+const version = crypto.createHash('sha256').update(precache.join() + html + fs.readFileSync(path.join(root, 'public/speed.js'))).digest('hex').slice(0, 12);
 fs.writeFileSync(
   path.join(out, 'sw.js'),
   fs.readFileSync(path.join(root, 'sw.template.js'), 'utf8')

@@ -16,7 +16,7 @@ for (const k of ['privacy', 'terms', 'cookies']) ok(legalPage(k, null).includes(
 const doc = { version: '2026.12', effective: '2026-12-20', html: '<p>Hello</p><script>alert(1)</script><a href="javascript:x" onclick="y()">z</a>' };
 const out = legalPage('privacy', doc);
 ok(out.includes('Hello') && out.includes('2026.12') && out.includes('2026-12-20'), 'published copy shows with its version and date');
-ok(!/<script|onclick|javascript:/i.test(out), 'scripts, handlers and javascript: links are removed from published copy');
+ok(!/alert\(1\)|onclick|javascript:/i.test(out), 'scripts, handlers and javascript: links are removed from published copy');
 ok(cleanHtml('<style>a{}</style><b>ok</b>') === '<b>ok</b>', 'style tags are removed');
 ok(accessibilityPage().includes('WCAG'), 'accessibility statement mentions WCAG');
 const st = (state) => statusPage({ state, checkedAt: '2026-12-20T10:00:00Z', checks: [{ name: 'Signing in', ok: state === 'ok' }], announcements: [{ text: 'Back <soon>', level: 'info' }], maintenance: null });

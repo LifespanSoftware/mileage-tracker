@@ -18,6 +18,12 @@ and this project follows [Semantic Versioning](https://semver.org/).
   Network Manager.
 - The Network Manager's activity log also gets the address each change came from.
 
+### Fixed
+
+- **Automatic updates no longer get stuck** on a Proxmox container. A version whose GitHub checks failed installs itself once
+  the checks have been run again and passed, and Docker's build leftovers are cleared after each update, and before one when
+  the disk is short of room. Kept versions and your data are never touched.
+
 ### Removed
 
 - The app's own screens for that work: messages from people, announcements, the error log, the activity log, the release
@@ -32,6 +38,7 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Network Manager → Switches → Mileage Tracker: switch Import journeys off. Reload the app: Journeys has no Import button. Switch it on again.
 - Network Manager → Health → Updates → Mileage Tracker → Check now: the time under On GitHub on the app's Status page changes.
 - Send a problem report with a screenshot from Settings → Help and your data: the report is in the Network Manager's Messages, and the picture downloads from Settings → Network Manager.
+- Network Manager → Health → Mileage Tracker, the morning after an update: free disk space is back to about what it was before the update.
 
 ## [1.2.14] - 2026-12-22
 

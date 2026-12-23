@@ -230,11 +230,12 @@ gh_slug() {
   if [[ $r =~ github\.com[:/]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$ ]]; then echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}"; else return 1; fi
 }
 # GitHub's checks (CI) on the newest commit: passed, failed, pending, or unknown when they can't be seen (no
-# checks, or a private repository read with a deploy key, which can't use the API). Remembered once settled.
+# checks, or a private repository read with a deploy key, which can't use the API). A pass is
+# remembered; a failure is asked about again, because the failed check may have been run again and passed.
 ci_check() {
   local sha; sha=$(recall latest_sha)
   [[ -n $sha ]] || return 0
-  if [[ $(recall ci_sha) == "$sha" && $(recall ci_state) =~ ^(passed|failed)$ ]]; then return 0; fi
+  if [[ $(recall ci_sha) == "$sha" && $(recall ci_state) == passed ]]; then return 0; fi
   local slug body hdr state detail
   remember ci_sha "$sha"
   if ! slug=$(gh_slug); then
@@ -259,6 +260,14 @@ ci_check() {
   fi
   remember ci_state "$state"; remember ci_detail "$detail"
 }
+free_kb() { df -Pk "$APP" 2>/dev/null | awk 'NR==2 {print $4}'; }
+short_of_room() { local free; free=$(free_kb); [[ $free =~ ^[0-9]+$ ]] && (( free < MIN_FREE_KB )); }
+# Docker keeps every build's leftovers, which slowly fill the disk. Clear them: never a version that is kept to go
+# back to (those have a tag), and never the data.
+clean_docker() {
+  docker builder prune -af >/dev/null 2>&1 || true
+  docker image prune -f >/dev/null 2>&1 || true
+}
 # Each reason not to update automatically right now, one per line; nothing when it's a safe moment.
 safe_reasons() {
   local ready=$STATE/ready.txt at
@@ -268,9 +277,8 @@ safe_reasons() {
   else
     grep '^wait=' "$ready" | cut -d= -f2- || true
   fi
-  local free; free=$(df -Pk "$APP" 2>/dev/null | awk 'NR==2 {print $4}')
-  if [[ $free =~ ^[0-9]+$ ]] && (( free < MIN_FREE_KB )); then
-    echo "Not enough room on the disk to build the new version ($((free / 1024)) MB free, $((MIN_FREE_KB / 1024)) MB needed)."
+  if short_of_room; then
+    echo "Not enough room on the disk to build the new version ($(( $(free_kb) / 1024 )) MB free, $((MIN_FREE_KB / 1024)) MB needed)."
   fi
   # GitHub's checks matter only while there's a new version to install.
   update_available || return 0
@@ -390,6 +398,7 @@ do_update() { # do_update WHO
   hold_clear; remember auto_failed_sha ''; clear_wait
   remember last_ok yes; remember last_message "Updated to $to"
   say "Done: running $to" >>"$LOG"
+  clean_docker
   # The updater keeps itself up to date too.
   if [[ -f $SRC/scripts/proxmox/mileage-update.sh ]]; then install -m 755 "$SRC/scripts/proxmox/mileage-update.sh" "$BIN"; fi
   progress_end; write_status idle
@@ -575,7 +584,11 @@ auto_tick() {
     clear_wait; return 0
   fi
   in_window || return 0
-  [[ $(recall ci_state) == pending || $(recall ci_sha) != "$(recall latest_sha)" ]] && ci_check
+  [[ $(recall ci_state) =~ ^(pending|failed)$ || $(recall ci_sha) != "$(recall latest_sha)" ]] && ci_check
+  # Short of room: clear Docker's leftovers once for each new version, then see if there's enough.
+  if short_of_room && [[ $(recall cleaned_sha) != "$(recall latest_sha)" ]]; then
+    clean_docker; remember cleaned_sha "$(recall latest_sha)"
+  fi
   local reasons; reasons=$(safe_reasons)
   if [[ -n $reasons ]]; then
     printf '%s\n' "$reasons" >"$STATE/.wait_reasons"; remember wait_at "$(now)"; remember wait_version "$(recall latest_version)"

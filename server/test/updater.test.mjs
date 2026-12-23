@@ -21,6 +21,7 @@ for (const d of [D, `${D}/img`, APP, STATE, ORIGIN, STUBS]) fs.mkdirSync(d, { re
 // docker: images are files in $D/img holding a version; "compose up" copies :local to $D/running.
 fs.writeFileSync(path.join(STUBS, 'docker'), `#!/usr/bin/env bash
 D=${D}
+[[ "$2" == prune ]] && { echo "$*" >>"$D/pruned"; exit 0; }
 case "$1" in
   image) [[ -f "$D/img/$3" ]] ;;
   tag) cp "$D/img/$2" "$D/img/$3" ;;
@@ -213,12 +214,18 @@ ready();
 execFileSync('bash', [SCRIPT, 'tick'], { env: { ...env, MU_NOW: '04:06', MU_MIN_FREE_KB: String(1024 ** 4) }, encoding: 'utf8' });
 assert.equal(running(), '1.4.0', 'nor without room on the disk');
 assert.match(status().autoWait.reasons[0], /Not enough room on the disk/);
+const pruned = () => fs.readFileSync(path.join(D, 'pruned'), 'utf8').trim().split('\n');
+assert.deepEqual(pruned().slice(-2), ['builder prune -af', 'image prune -f'], "short of room, Docker's leftovers are cleared first");
+const cleanedSoFar = pruned().length;
+execFileSync('bash', [SCRIPT, 'tick'], { env: { ...env, MU_NOW: '04:07', MU_MIN_FREE_KB: String(1024 ** 4) }, encoding: 'utf8' });
+assert.equal(pruned().length, cleanedSoFar, 'once for each new version, not on every try');
 
 muAt('04:08', 'tick');
 s = status();
 assert.equal(running(), '1.5.0', 'at a safe moment in the window it installs');
 assert.equal(s.lastUpdate.by, 'automatic update');
 assert.equal(s.autoWait, null, 'and stops waiting');
+assert.equal(pruned().length, cleanedSoFar + 2, 'and clears what the build left behind');
 
 ci('failed');
 release('1.6.0');
@@ -231,6 +238,13 @@ assert.equal(running(), '1.5.0', "a version whose checks failed doesn't install 
 assert.match(s.autoWait.reasons[0], /checks failed/);
 request('action=install\nby=admin\n');
 assert.equal(running(), '1.6.0', 'but can be installed by hand');
+release('1.6.1');
+mu('check');
+assert.equal(status().ci.state, 'failed');
+ci('passed');
+ready();
+muAt('04:12', 'tick');
+assert.equal(running(), '1.6.1', 'and installs itself once the failed check has been run again and passed');
 
 // ── Going back holds automatic updates until resumed, even when a newer version comes out ──
 s = status();

@@ -9,6 +9,8 @@ import { run, withServer } from './harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const admin = { ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'adminpass123' };
+// An app key, for the tests that do admin work as the Network Manager (network-manager.mjs). Nothing answers at the address.
+const network = { TAVVI_API_URL: 'http://127.0.0.1:9', TAVVI_APP_KEY: 'tk_mileage_test' };
 // A stand-in for the folder the updater shares with the app, with what the updater would have written.
 function updateDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mileage-updates-'));
@@ -37,10 +39,10 @@ const SUITES = [
   { file: 'visitors.test.mjs', db: 'mileage_test_visitors', port: 3189, env: admin },
   { file: 'fuel.test.mjs', db: 'mileage_test_fuel', port: 3182, env: { ADMIN_PASSWORD: 'first-admin-pass' } },
   { file: 'vehicles.test.mjs', db: 'mileage_test_vehicles', port: 3183, env: admin },
-  { file: 'connector.test.mjs', db: 'mileage_test_connector', port: 3185, env: { ...admin, UPDATE_DIR: updateDir() } },
-  { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: { ...admin, INSTALL_KIND: 'docker', UPDATE_CHECK_URL: 'http://127.0.0.1:3296/package.json' } },
+  { file: 'connector.test.mjs', db: 'mileage_test_connector', port: 3185, env: { ...admin, ...network, UPDATE_DIR: updateDir() } },
+  { file: 'admin.test.mjs', db: 'mileage_test_admin', port: 3186, env: { ...admin, ...network, INSTALL_KIND: 'docker', UPDATE_CHECK_URL: 'http://127.0.0.1:3296/package.json' } },
   { file: 'knowledgebank.test.mjs', db: 'mileage_test_kb', port: 3188, env: { ...admin, KB_PORT: '3295', TAVVI_API_URL: 'http://127.0.0.1:3295', TAVVI_APP_KEY: 'kb_mileage_test' } },
-  { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
+  { file: 'settings.test.mjs', db: 'mileage_test_settings', port: 3187, env: { ...admin, ...network, SINK_PORT: '3197', UPDATE_DIR: updateDir() } },
   { file: 'support.test.mjs', db: 'mileage_test_support', port: 3190, env: { ...admin, TAVVI_API_URL: 'http://127.0.0.1:9' } },
   {
     file: 'signup.test.mjs', db: 'mileage_test_signup', port: 3191,

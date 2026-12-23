@@ -1,9 +1,11 @@
 // Help, support and legal for users, against a running server (fresh database, ADMIN_PASSWORD=adminpass123):
 //   BASE=http://localhost:3000 node server/test/support.test.mjs
 import crypto from 'node:crypto';
+import { networkManager } from './network-manager.mjs';
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret-test';
 const { formStamp } = await import('../src/botcheck.js');
 const B = process.env.BASE || 'http://localhost:3000';
+const nm = networkManager(B, 'hubkey-test');
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 async function call(method, path, body, token, headers = {}) {
@@ -34,32 +36,34 @@ r = await text('/contact', { method: 'POST', headers: { 'content-type': 'applica
 ok(r.s === 400, 'a bad email address is refused');
 r = await text('/contact', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=Bot&email=bot%40example.com&message=Buy+now' });
 ok(r.s === 200 && r.t.includes('Thank you'), 'a form with no time stamp (a bot) gets the same thanks');
-r = await call('GET', '/api/admin/messages', null, admin);
-ok(r.j.messages.every((m) => m.email !== 'bot@example.com'), 'and nothing is kept');
-r = await call('GET', '/api/admin/messages', null, admin);
-ok(r.j.messages.length === 1 && r.j.messages[0].kind === 'contact' && r.j.messages[0].email === 'zed@example.com', 'the admin sees the contact message');
-const msgId = r.j.messages[0].id;
-ok((await call('GET', '/api/admin/messages', null, ann)).s === 403, 'only admins read messages');
+// The hub needs an app key; the public forms above are checked by the bank once there is one.
+ok((await call('PUT', '/api/hub/legal', { documents: [] })).s === 503, 'without the app key the hub is closed');
+await call('PUT', '/api/admin/settings', { values: { TAVVI_APP_KEY: 'hubkey-test' } }, admin);
+let seen = await nm.messages();
+ok(seen.every((m) => m.email !== 'bot@example.com'), 'and nothing is kept');
+seen = await nm.messages();
+ok(seen.length === 1 && seen[0].kind === 'contact' && seen[0].email === 'zed@example.com', 'the admin sees the contact message');
+const msgId = seen[0].id;
 r = await call('POST', '/api/contact', { message: 'From the app' }, ann);
 ok(r.s === 200, 'signed in, the email comes from the account');
-ok((await call('POST', '/api/admin/messages/' + msgId + '/status', { status: 'closed' }, admin)).s === 200, 'an admin closes a message');
+ok((await nm.hub('POST', `/messages/${msgId}/status`, { status: 'closed' })).s === 200, 'an admin closes a message');
 
 // Report a problem, with the error the person just had.
 await call('POST', '/api/errors', { message: 'Boom in the app', page: 'fuel' }, ann);
 r = await call('POST', '/api/feedback', { kind: 'problem', text: 'It broke', page: 'fuel', version: '1.2.12' }, ann);
 ok(r.s === 200 && r.j.errorId, 'a problem report carries the id of the error from the last 10 minutes');
 ok((await call('POST', '/api/feedback', { kind: 'problem', text: 'ok' })).s === 401, 'reports need sign-in');
-r = await call('GET', '/api/admin/messages', null, admin);
-const prob = r.j.messages.find((m) => m.kind === 'problem');
-ok(prob && prob.page === 'fuel' && prob.version === '1.2.12' && prob.errorId, 'the report keeps page, version and error id');
+seen = await nm.messages();
+const prob = seen.find((m) => m.kind === 'problem');
+ok(prob && prob.page === 'fuel' && prob.version === '1.2.12' && prob.error_id, 'the report keeps page, version and error id');
 
 // ── The optional screenshot ──
 const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest')]);
 const shot = await call('POST', '/api/feedback', { kind: 'problem', text: 'See the picture', screenshot: png.toString('base64') }, ann);
-ok(shot.s === 200 && (await call('GET', '/api/admin/messages', null, admin)).j.messages.find((m) => m.id === shot.j.id).hasScreenshot, 'a report can carry a screenshot');
+ok(shot.s === 200 && (await call('GET', '/api/admin/screenshots', null, admin)).j.reports.some((m) => m.id === shot.j.id && m.text === 'See the picture'), 'a report can carry a screenshot');
 const pic = await fetch(`${B}/api/admin/messages/${shot.j.id}/screenshot`, { headers: { authorization: `Bearer ${admin}` } });
 ok(pic.headers.get('content-type') === 'image/png' && Buffer.from(await pic.arrayBuffer()).equals(png), 'an admin opens it');
-ok((await call('GET', `/api/admin/messages/${shot.j.id}/screenshot`, null, ann)).s === 403, 'nobody else can');
+ok((await call('GET', `/api/admin/messages/${shot.j.id}/screenshot`, null, ann)).s === 403 && (await call('GET', '/api/admin/screenshots', null, ann)).s === 403, 'nobody else can');
 ok((await call('POST', '/api/feedback', { kind: 'problem', text: 'x', screenshot: Buffer.from('<svg onload=alert(1)>').toString('base64') }, ann)).s === 400, 'something that is not a picture is refused');
 
 // Ideas and "me too".
@@ -75,21 +79,17 @@ r = await call('POST', `/api/feedback/${ideaId}/me-too`, null, ann);
 ok(r.j.meToo === 1, 'the author cannot add a me too to their own idea');
 
 // Announcements.
-ok((await call('POST', '/api/admin/announcements', { text: 'x' }, ann)).s === 403, 'only admins write announcements');
-await call('POST', '/api/admin/announcements', { text: 'Maintenance on Sunday', level: 'warn' }, admin);
+const notes = [(await nm.hub('POST', '/announcements', { text: 'Maintenance on Sunday', level: 'warn' })).j.id];
 r = await call('GET', '/api/announcements');
 ok(r.s === 200 && r.j.announcements.length === 1 && r.j.announcements[0].text === 'Maintenance on Sunday', 'an announcement shows without signing in');
-await call('POST', '/api/admin/announcements', { text: 'Old news', until: '2020-01-01' }, admin);
+notes.push((await nm.hub('POST', '/announcements', { text: 'Old news', until: '2020-01-01' })).j.id);
 ok((await call('GET', '/api/announcements')).j.announcements.length === 1, 'an announcement past its end date is hidden');
 ok((await text('/status')).t.includes('Maintenance on Sunday'), 'announcements show on the status page');
-const list = (await call('GET', '/api/admin/announcements', null, admin)).j.announcements;
-for (const a of list) await call('DELETE', '/api/admin/announcements/' + a.id, null, admin);
+for (const id of notes) await nm.hub('DELETE', `/announcements/${id}`);
 ok((await call('GET', '/api/announcements')).j.announcements.length === 0, 'an announcement can be removed');
 
 // Legal copy pushed by the Network Manager.
 const doc = (kind, version, effective, important) => ({ kind, version, effective, important, html: `<p>Policy ${version}</p><script>x()</script>` });
-ok((await call('PUT', '/api/hub/legal', { documents: [] })).s === 503, 'without the app key the hub is closed');
-await call('PUT', '/api/admin/settings', { values: { TAVVI_APP_KEY: 'hubkey-test' } }, admin);
 ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] })).s === 401, 'legal needs a signed call');
 ok((await call('PUT', '/api/hub/legal', { documents: [doc('privacy', 'a', '2026-01-01')] }, 'hubkey-test')).s === 401, 'the key itself, unsigned, is refused');
 const hub = (b) => {
@@ -118,8 +118,8 @@ ok((await call('POST', '/api/me/delete', { password: 'annpass123', confirm: 'no'
 ok((await call('POST', '/api/me/delete', { password: 'adminpass123', confirm: 'DELETE' }, admin)).s === 409, 'the only admin cannot delete themselves');
 ok((await call('POST', '/api/me/delete', { password: 'annpass123', confirm: 'DELETE' }, ann)).s === 200, 'Ann deletes her account');
 ok((await call('GET', '/api/auth/me', null, ann)).s === 401, 'her sign-in no longer works');
-r = await call('GET', '/api/admin/messages', null, admin);
-ok(r.j.messages.some((m) => m.kind === 'problem'), 'her report stays for the admin, unlinked from the account');
+seen = await nm.messages();
+ok(seen.some((m) => m.kind === 'problem'), 'her report stays for the admin, unlinked from the account');
 
 console.log(fails ? `\n${fails} support check(s) FAILED` : '\nAll support checks passed');
 process.exit(fails ? 1 : 0);

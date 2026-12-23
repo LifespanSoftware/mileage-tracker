@@ -144,7 +144,7 @@ async function auditList({ q }) {
   const { rows } = await query(
     `SELECT * FROM audit_log WHERE ($1::timestamptz IS NULL OR at >= $1) AND ($2::bigint IS NULL OR id < $2)
        AND ($3 = '' OR strpos(lower(actor || ' ' || action || ' ' || target), lower($3)) > 0) ORDER BY id DESC LIMIT $4`, [since, cursorOf(q), clip(q.get('q'), 100), take + 1]);
-  return page(rows, take, (r) => ({ id: String(r.id), at: r.at, actor: r.actor, action: r.action, target: r.target, detail: r.detail }));
+  return page(rows, take, (r) => ({ id: String(r.id), at: r.at, actor: r.actor, action: r.action, target: r.target, detail: r.detail, ip: r.ip }));
 }
 
 const jobOut = (j) => ({

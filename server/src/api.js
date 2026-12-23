@@ -972,16 +972,6 @@ api.post('/api/backups/:id/restore', async (req) => {
 });
 
 
-// ───────────────────────── Activity log (admin) ─────────────────────────
-
-api.get('/api/audit', async (req) => {
-  await authenticateAdmin(req);
-  const before = Number(req.url.searchParams.get('before')) || null;
-  const { rows } = await query(
-    'SELECT id, at, actor, action, target, detail, ip FROM audit_log WHERE ($1::bigint IS NULL OR id < $1) ORDER BY id DESC LIMIT 101', [before]);
-  return { entries: rows.slice(0, 100).map((r) => ({ ...r, id: Number(r.id) })), more: rows.length > 100 };
-});
-
 const archiveSwitchedOn = () => {
   if (!feature('reportArchive')) throw new HttpError(404, 'The report archive is switched off on this server');
 };

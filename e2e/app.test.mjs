@@ -10,9 +10,12 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { startSmtpSink } from '../server/test/smtp-sink.mjs';
 import { codeAt, currentStep } from '../server/src/totp.js';
+import { networkManager } from '../server/test/network-manager.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = process.env.BASE || 'http://localhost:3000';
+// The Network Manager does the shared admin work: errors, approvals, the checklist, switches and updates.
+const nm = networkManager(process.env.BASE, process.env.TAVVI_APP_KEY);
 const FIRST_PW = process.env.ADMIN_PASSWORD;
 const PW = 'my-own-secret-99';
 const NEW_PW = 'after-the-reset-7';
@@ -382,15 +385,10 @@ try {
   await assertCount(downloads, 1);
   step('backups beyond the number to keep are deleted, and one can be deleted by hand');
 
-  // ── Activity log ──
-  await tab(tablet, 'Settings');
-  await tablet.getByRole('button', { name: 'Activity log' }).click();
-  const log = tablet.locator('.activity li');
-  await log.filter({ hasText: 'admin@example.com signed in with a recovery code' }).waitFor();
-  await log.filter({ hasText: 'admin@example.com set a new password from a reset email' }).waitFor();
-  await log.filter({ hasText: 'admin@example.com turned on two-step sign-in' }).waitFor();
-  await log.filter({ hasText: 'Set backups to keep to 2 (was 30), deleting 1 older backup' }).waitFor();
-  step('activity log shows the security and backup changes');
+  // ── Activity log, in the Network Manager ──
+  const log = (await nm.activity()).map((e) => `${e.actor} ${e.action}`);
+  for (const what of ['auth.recovery_code_used', 'auth.password_reset', 'auth.2fa_enable', 'backup.settings']) assert.ok(log.some((l) => l.endsWith(` ${what}`)), `${what} is in the activity log`);
+  step('activity log has the security and backup changes');
 
   // ── Claude connector: sign in on a web page, read errors, ask for a change, admin approves ──
   await tablet.locator('.back').click();
@@ -460,16 +458,15 @@ try {
   const asked = await claude('request_backup', { reason: 'Before looking into the crash' });
   assert.equal(asked.request.status, 'pending');
 
-  // The admin sees the connection, the suggestion and the request, and approves it.
+  // The admin sees the connection here, and the suggestion and the request in the Network Manager.
   await tablet.locator('.back').click();
   await tablet.getByRole('button', { name: 'Claude connector' }).click();
   await tablet.getByText('Connected by admin@example.com on').waitFor();
-  await tablet.getByText('Show errors to admins in the app').waitFor();
-  const waiting = tablet.locator('.activity li').filter({ hasText: 'Run a backup now' });
-  await waiting.getByText('Why: Before looking into the crash').waitFor();
-  await waiting.getByRole('button', { name: 'Approve' }).click();
-  await tablet.getByText('Done. Backup made').waitFor();
-  await tablet.getByText('Nothing is waiting for approval.').waitFor();
+  await tablet.getByRole('link', { name: /^To-do and approvals/ }).waitFor();
+  assert.ok((await nm.hub('GET', '/todo')).j.items.some((t) => t.title === 'Show errors to admins in the app'));
+  const [waiting] = (await nm.hub('GET', '/approvals')).j.items;
+  assert.ok(waiting.summary.startsWith('Run a backup now') && waiting.reason === 'Before looking into the crash');
+  assert.match((await nm.approve(waiting.id)).j.approval.result, /^Backup made/);
   assert.equal((await claude('list_change_requests')).requests[0].status, 'applied');
 
   // Disconnecting cuts Claude off.
@@ -489,15 +486,13 @@ try {
   await attention.getByText('1 unresolved error').waitFor();
   await attention.getByText(/to try in version \d/).waitFor();
   await attention.getByText('1 unresolved error').click();
-  await tablet.getByRole('heading', { name: 'Error log' }).waitFor();
-  const crashEntry = tablet.locator('.errors li').filter({ hasText: 'Browser test crash' });
-  await crashEntry.getByText('In the app').waitFor();
-  await crashEntry.getByText('Details').click();
-  await crashEntry.getByText('admin@example.com').waitFor();
-  await crashEntry.getByRole('button', { name: 'Resolve' }).click();
-  await tablet.getByText('No open errors').waitFor();
-  await tablet.getByRole('radio', { name: 'Resolved (1)' }).click();
-  await crashEntry.waitFor();
+  // The error log is in the Network Manager: the app shows the link.
+  await tablet.getByRole('heading', { name: 'Errors' }).waitFor();
+  assert.equal(await tablet.getByRole('link', { name: /^Errors/ }).getAttribute('href'), 'https://ai.lifespansoftware.com/network/#health:errors');
+  const [crashEntry] = await nm.errors();
+  assert.ok(crashEntry.message.includes('Browser test crash') && crashEntry.source === 'app');
+  assert.equal((await nm.hub('GET', `/errors/${crashEntry.id}`)).j.context.user, 'admin@example.com');
+  assert.equal((await nm.hub('POST', `/errors/${crashEntry.id}/resolve`, {})).s, 200);
 
   await tablet.locator('.back').click();
   await tablet.getByRole('button', { name: /^Scheduled jobs/ }).click();
@@ -507,18 +502,15 @@ try {
   await tidy.getByText('by admin@example.com').waitFor();
 
   await tablet.locator('.back').click();
-  await tablet.getByRole('button', { name: /^Release checklist/ }).click();
-  const firstCheck = tablet.locator('.check-line').first();
-  await firstCheck.getByLabel('Note').fill('Works on the tablet');
-  await firstCheck.getByRole('button', { name: 'Pass' }).click();
-  await firstCheck.getByText(/^Passed by admin@example\.com/).waitFor();
-  assert.equal(await firstCheck.getByRole('button', { name: 'Pass' }).getAttribute('aria-pressed'), 'true');
+  await tablet.getByRole('button', { name: /^Network Manager/ }).click();
+  await tablet.getByRole('heading', { name: 'Network Manager' }).waitFor();
+  await assertCount(tablet.getByRole('navigation', { name: 'Network Manager' }).getByRole('link'), 8);
 
   await tablet.locator('.back').click();
   await tablet.getByRole('link', { name: "What's new", exact: true }).click();
   await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
   assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
-  step('admin screens: status, error log, scheduled jobs, release checklist, what\'s new');
+  step('admin screens: status, scheduled jobs, the Network Manager\'s links, what\'s new');
 
   // ── Site settings: a test email, a setting saved with Ctrl+S, maintenance mode ──
   await tablet.locator('.back').click();
@@ -540,11 +532,8 @@ try {
     body: JSON.stringify({ username: 'driver@example.com', password: 'given-pass-1' }),
   });
   assert.ok(created.ok, `creating a user: ${created.status}`);
-  const maintenanceForm = tablet.locator('form').filter({ has: tablet.getByRole('heading', { name: /^Maintenance mode/ }) });
-  await maintenanceForm.getByLabel('Maintenance mode on').check();
-  await maintenanceForm.getByLabel('Message').fill('Back at six.');
-  tablet.once('dialog', (d) => d.accept());
-  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  assert.equal((await nm.hub('PUT', '/maintenance', { on: true, message: 'Back at six.' })).s, 200);
+  await tablet.reload();
   await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor();
   const driver = await newDevice();
   await driver.goto(BASE);
@@ -553,8 +542,8 @@ try {
   await driver.getByLabel('Password').fill('given-pass-1');
   await driver.getByRole('button', { name: 'Sign in' }).click();
   await driver.getByRole('alert').filter({ hasText: 'Back at six.' }).waitFor();
-  await maintenanceForm.getByLabel('Maintenance mode on').uncheck();
-  await maintenanceForm.getByRole('button', { name: 'Save maintenance mode' }).click();
+  await nm.hub('PUT', '/maintenance', { on: false });
+  await tablet.reload();
   await tablet.getByText('Maintenance mode is on: only admins can use the server').waitFor({ state: 'detached' });
   step('site settings: test email, a setting saved, maintenance mode on and off');
 
@@ -586,19 +575,13 @@ try {
   step('signed-in devices listed, and the others signed out');
 
   // ── Feature flags: switch Import off and on ──
-  await tab(tablet, 'Settings');
-  await tablet.getByRole('button', { name: /^Feature flags/ }).click();
-  const importFlag = tablet.getByRole('checkbox', { name: /Import journeys/ });
-  tablet.once('dialog', (d) => d.accept());
-  await importFlag.click();
-  await tablet.getByText('Import journeys is off').waitFor();
+  await nm.hub('PUT', '/flags/journeyImport', { on: false });
+  await tablet.reload();
   await tab(tablet, 'Journeys');
   await tablet.getByRole('button', { name: 'Add journey' }).waitFor();
-  assert.equal(await tablet.getByRole('button', { name: 'Import' }).count(), 0, 'no Import button while it is switched off');
-  await tab(tablet, 'Settings');
-  await tablet.getByRole('button', { name: /^Feature flags/ }).click();
-  await importFlag.click();
-  await tablet.getByText('Import journeys is on').waitFor();
+  await tablet.getByRole('button', { name: 'Import' }).waitFor({ state: 'detached' });
+  await nm.hub('PUT', '/flags/journeyImport', { on: true });
+  await tablet.reload();
   await tab(tablet, 'Journeys');
   await tablet.getByRole('button', { name: 'Import' }).waitFor();
   step('a feature switched off and on again');
@@ -656,19 +639,16 @@ try {
   await tablet.locator('.tabbar').getByRole('link', { name: /Journeys/ }).click();
   await bar.getByText('Update available: 9.9.9').waitFor();
   assert.equal(await bar.getByRole('link', { name: "See what's new" }).getAttribute('href'), 'https://github.com/LifespanSoftware/mileage-tracker/blob/main/CHANGELOG.md');
-  const installAsked = new Promise((resolve) => tablet.once('dialog', (d) => { resolve(d.message()); d.dismiss(); }));
-  await bar.getByRole('link', { name: 'Update now' }).click();
-  assert.match(await installAsked, /^Update to version 9\.9\.9\?/, 'Update now on the bar asks to install on Status');
-  await tablet.waitForFunction(() => location.hash === '#status');
-  step('the update bar shows on every screen with a dot on Settings, and its Update now asks on Status');
+  assert.equal(await bar.getByRole('link', { name: 'Update in the Network Manager' }).getAttribute('href'), 'https://ai.lifespansoftware.com/network/#health:updates');
+  step('the update bar shows on every screen with a dot on Settings, and opens the Network Manager');
   await bar.getByRole('button', { name: 'Hide until the version after 9.9.9' }).click();
   await bar.waitFor({ state: 'detached' });
   await tablet.reload();
-  await tablet.getByRole('heading', { name: 'Status' }).waitFor();
+  await tablet.getByRole('heading', { name: 'Journeys' }).first().waitFor();
   await tablet.waitForTimeout(500);
   assert.equal(await tablet.locator('.updatebar, .tabbar .update-dot').count(), 0, 'hidden for 9.9.9, also after a reload');
   step('the update bar hides for that version');
-  await tablet.locator('.back').click();
+  await tab(tablet, 'Settings');
 
   // ── Updates (with the stand-in updater folder) ──
   await tablet.getByRole('button', { name: /^Status/ }).click();
@@ -688,51 +668,22 @@ try {
   await safe.getByText('Automatic updates install between 02:15 and 04:45', { exact: false }).waitFor();
   assert.match(fs.readFileSync(`${process.env.UPDATE_DIR}/config.env`, 'utf8'), /UPDATE_TIME=02:15\nUPDATE_UNTIL=04:45/);
   step('the update times are changed in the Updates panel');
-  tablet.once('dialog', (d) => d.accept());
-  await updates.getByRole('button', { name: 'Update to 9.9.9' }).click();
-  await updates.getByText('Waiting for the updater on the container to start').waitFor();
-  assert.match(fs.readFileSync(`${process.env.UPDATE_DIR}/request`, 'utf8'), /action=install\nby=admin@example\.com/);
-  step('Update now hands the update to the updater');
+  assert.equal(await updates.getByRole('link', { name: /^Updates/ }).getAttribute('href'), 'https://ai.lifespansoftware.com/network/#health:updates');
 
-  // The stand-in updater picks it up and works through the steps; the page follows them, then says how it went.
+  // The Network Manager asks for an update, and the updater goes back and holds: the panel says how it went.
   const UD = process.env.UPDATE_DIR;
+  assert.equal((await nm.hub('POST', '/updates/install', {})).s, 200);
+  assert.match(fs.readFileSync(`${UD}/request`, 'utf8'), /action=install\nby=Network Manager Owner/);
+  fs.unlinkSync(`${UD}/request`);
   const st = JSON.parse(fs.readFileSync(`${UD}/status.json`, 'utf8'));
-  fs.unlinkSync(`${UD}/request`);
-  const steps = ['Getting the new version from GitHub', 'Backing up the database', 'Building the new version', 'Restarting', 'Checking it started'];
-  const startedAt = new Date().toISOString();
-  fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'installing', updatedAt: startedAt, lastUpdate: { at: startedAt, ok: false, message: '' },
-    progress: { kind: 'update', target: '9.9.9', steps, step: 2, startedAt } }));
-  await updates.locator('.update-steps li.is-now').filter({ hasText: 'Building the new version' }).waitFor();
-  assert.equal(await updates.locator('.update-steps li.is-done').count(), 3, 'the steps done so far are ticked');
-  fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'idle', updatedAt: new Date().toISOString(), available: false,
-    lastUpdate: { at: startedAt, ok: false, from: '1.0.0', to: '9.9.9', message: "Version 9.9.9 didn't start in three minutes. Went back to 1.0.0", by: 'admin@example.com' } }));
-  await updates.locator('.update-result.is-fail').getByText("The update didn't work").waitFor();
-  await updates.locator('.update-result').getByText("Version 9.9.9 didn't start").waitFor();
-  await updates.locator('.update-result').getByRole('button', { name: 'Close' }).click();
-  step('the update shows its steps as they happen, then clearly how it went');
-
-  tablet.once('dialog', (d) => d.accept());
-  await updates.locator('.kept-versions li').filter({ hasText: '0.9.0' }).getByRole('button', { name: 'Go back to this version' }).click();
-  await updates.locator('.update-progress').waitFor();
-  assert.match(fs.readFileSync(`${UD}/request`, 'utf8'), /action=goback\ntag=keep-v0\.9\.0\nby=admin@example\.com/);
-  assert.equal(await updates.locator('.kept-versions li').filter({ hasText: '1.0.0' }).getByText('Running').count(), 1);
-  step('Go back to this version hands it to the updater');
-
-  // The stand-in updater goes back and holds automatic updates; the panel says so until they are resumed.
-  fs.unlinkSync(`${UD}/request`);
   const backAt = new Date().toISOString();
   fs.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, state: 'idle', updatedAt: backAt,
-    versions: st.versions.map((v) => ({ ...v, current: v.tag === 'keep-v0.9.0' })),
-    lastUpdate: { at: backAt, ok: true, from: '1.0.0', to: '0.9.0', message: 'Now running 0.9.0. Automatic updates are held until you resume them.', by: 'admin@example.com' },
-    held: true, hold: { at: backAt, by: 'admin@example.com', from: '1.0.0', to: '0.9.0' } }));
-  await updates.locator('.update-result').getByText(/^Now running version/).waitFor();
-  await updates.locator('.update-result').getByRole('button', { name: 'Close' }).click();
-  await updates.locator('.update-hold').getByText(/Automatic updates are held: admin@example\.com went back from 1\.0\.0 to 0\.9\.0/).waitFor();
-  await updates.getByRole('button', { name: 'Resume automatic updates' }).click();
-  await tablet.getByText('Automatic updates are on again.').waitFor();
-  assert.match(fs.readFileSync(`${UD}/request`, 'utf8'), /action=resume\nby=admin@example\.com/);
-  assert.equal(await updates.locator('.update-hold').count(), 0, 'the hold notice goes');
-  step('going back holds automatic updates until Resume automatic updates is pressed');
+    lastUpdate: { at: backAt, ok: true, from: '1.0.0', to: '0.9.0', message: 'Now running 0.9.0.', by: 'Network Manager Owner' },
+    held: true, hold: { at: backAt, by: 'Network Manager Owner', from: '1.0.0', to: '0.9.0' } }));
+  await tablet.getByRole('button', { name: 'Refresh' }).click();
+  await updates.getByText('Now running 0.9.0.').waitFor();
+  await updates.getByText(/Automatic updates are held since going back to 0\.9\.0/).waitFor();
+  step('the Updates panel links to the Network Manager and says how the last one went');
 
   assert.deepEqual(problems, [], 'no browser errors, blocked requests or requests to other origins');
   console.log('\nALL PASSED');

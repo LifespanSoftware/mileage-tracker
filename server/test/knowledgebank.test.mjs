@@ -3,8 +3,10 @@
 // listens on KB_PORT; the server is started with TAVVI_API_URL pointing at it.
 import http from 'node:http';
 import pg from 'pg';
+import { networkManager } from './network-manager.mjs';
 
 const B = process.env.BASE || 'http://localhost:3000';
+const nm = networkManager(B, process.env.TAVVI_APP_KEY);
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 async function call(method, p, body, token, type) {
@@ -76,11 +78,11 @@ await call('PUT', '/api/admin/settings', { values: { FLAG_RECEIPT_AI: null } }, 
 
 // ── Feedback: an admin's yes or no to Claude ──
 let { rows: [cr] } = await db.query("INSERT INTO change_requests (kind, params, summary, reason) VALUES ('run_backup', '{}', 'Run a backup now', 'none for a week') RETURNING id");
-r = await call('POST', `/api/connector/requests/${cr.id}/reject`, null, admin);
+r = await nm.refuse(cr.id);
 ok(r.s === 200, 'reject a request');
 ok(await until(() => seen.some((x) => x.path === '/v1/memory/feedback' && x.body.approved === false && /Run a backup now/.test(x.body.content))), 'turning it down tells the bank (approved: false)');
 ({ rows: [cr] } = await db.query("INSERT INTO suggestions (title, detail) VALUES ('Warn before the disk fills', 'detail') RETURNING id"));
-await call('POST', `/api/connector/suggestions/${cr.id}/added`, null, admin);
+await nm.hub('POST', `/todo/${cr.id}/roadmap`, {});
 ok(await until(() => seen.some((x) => x.path === '/v1/memory/feedback' && x.body.approved === true && /Warn before the disk fills/.test(x.body.content))), 'keeping a suggestion tells the bank (approved: true)');
 
 // ── The bank going away ──
@@ -91,7 +93,7 @@ ok(r.s === 400 && /Couldn't reach http/.test(r.j.error), 'a bank that is down sa
 r = await call('GET', '/api/admin/attention', null, admin);
 ok(r.j.items.some((i) => i.title === "The Knowledge Bank isn't answering"), 'and Needs attention shows it');
 ({ rows: [cr] } = await db.query("INSERT INTO change_requests (kind, params, summary) VALUES ('run_backup', '{}', 'Run a backup') RETURNING id"));
-ok((await call('POST', `/api/connector/requests/${cr.id}/reject`, null, admin)).s === 200, 'deciding still works while the bank is down');
+ok((await nm.refuse(cr.id)).s === 200, 'deciding still works while the bank is down');
 
 await db.end();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

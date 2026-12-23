@@ -3,8 +3,10 @@
 //   BASE=http://localhost:3000 SINK_PORT=3197 DATABASE_URL=<same database> node server/test/settings.test.mjs
 import pg from 'pg';
 import { startSmtpSink } from './smtp-sink.mjs';
+import { networkManager } from './network-manager.mjs';
 
 const B = process.env.BASE || 'http://localhost:3000';
+const nm = networkManager(B, process.env.TAVVI_APP_KEY);
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 async function call(method, p, body, token, ua = 'Mozilla/5.0 (Windows NT 10.0) Chrome/120.0 Safari/537.36') {
@@ -62,7 +64,7 @@ ok(r.j.changed.includes('SMTP_PASS'), 'a secret can be replaced');
 r = await call('PUT', '/api/admin/settings', { values: { SMTP_HOST: null } }, admin);
 ok(field(r, 'SMTP_HOST').source === null && field(r, 'SMTP_PASS').source === 'app', 'clearing one leaves the others');
 ok((await call('GET', '/api/auth/options')).j.passwordReset === false, 'and email is off again');
-const activity = (await call('GET', '/api/audit', null, admin)).j.entries;
+const activity = (await nm.activity());
 const changes = activity.filter((e) => e.action === 'settings.change');
 ok(changes.length >= 3 && changes.some((e) => e.target.includes('SMTP_PASS')) && !JSON.stringify(activity).includes('password'.repeat(0) + 'second-password'), 'changes are in the activity log by name, without values');
 ok(activity.some((e) => e.action === 'settings.test_email'), 'test emails are in the activity log');
@@ -99,7 +101,7 @@ ok(health.s === 200 && health.j.maintenance === true, 'the health check still an
 ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'Maintenance mode is on'), 'and it needs attention');
 await call('PUT', '/api/admin/settings', { values: { MAINTENANCE_MODE: 'false' } }, admin);
 ok((await call('GET', '/api/auth/me', null, fred)).s === 200, 'off again: everyone is back');
-const acts = (await call('GET', '/api/audit', null, admin)).j.entries.map((e) => e.action);
+const acts = (await nm.activity()).map((e) => e.action);
 ok(acts.includes('maintenance.on') && acts.includes('maintenance.off'), 'turning it on and off is in the activity log');
 
 // ── Signed-in devices ──
@@ -127,26 +129,25 @@ r = await call('POST', '/api/auth/password', { currentPassword: 'fredpass1', new
 ok(r.s === 200 && (await call('GET', '/api/auth/sessions', null, r.j.token)).j.sessions[0]?.current, 'changing the password keeps this device in the list');
 const afterPw = r.j.token;
 ok((await call('POST', '/api/auth/logout', null, afterPw)).s === 200 && (await call('GET', '/api/auth/me', null, afterPw)).s === 401, 'Sign out ends the session on the server');
-ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'auth.sign_out_others'), 'signing out other devices is in the activity log');
+ok((await nm.activity()).some((e) => e.action === 'auth.sign_out_others'), 'signing out other devices is in the activity log');
 
 // fred signed out everywhere above; sign in again for the rest.
 const fredNow = await login('fred', 'fredpass2');
 // ── Feature flags ──
-ok((await call('GET', '/api/admin/features', null, fredNow)).s === 403, 'feature flags are for admins only');
-r = await call('GET', '/api/admin/features', null, admin);
-ok(r.j.features.length === 6 && r.j.features.some((f) => f.name === 'receiptAi' || f.key === 'receiptAi' || f.id === 'receiptAi') && r.j.features.every((f) => f.on && f.title && f.describe), 'every feature starts on');
+r = await nm.hub('GET', '/flags');
+ok(r.j.items.length === 6 && r.j.items.some((f) => f.name === 'receiptAi') && r.j.items.every((f) => f.on && f.title && f.description), 'every feature starts on');
 ok((await call('GET', '/api/auth/me', null, admin)).j.features.reportArchive === true, 'the app is told which features are on');
 ok((await call('GET', '/api/auth/me', null, admin)).j.currency === 'GBP', 'currency starts as GBP');
 ok((await call('PUT', '/api/admin/settings', { values: { CURRENCY: 'XYZ' } }, admin)).s === 400, 'an unknown currency is refused');
 ok((await call('PUT', '/api/admin/settings', { values: { CURRENCY: 'EUR' } }, admin)).s === 200 && (await call('GET', '/api/auth/me', null, admin)).j.currency === 'EUR', 'the currency is saved and sent to the app');
 await call('PUT', '/api/admin/settings', { values: { CURRENCY: null } }, admin);
-r = await call('PUT', '/api/admin/features/reportArchive', { on: false }, admin);
-ok(r.s === 200 && r.j.feature.on === false, 'switch the report archive off');
+r = await nm.hub('PUT', '/flags/reportArchive', { on: false });
+ok(r.s === 200 && r.j.on === false, 'switch the report archive off');
 ok((await call('GET', '/api/report-archives', null, admin)).s === 404 && (await call('GET', '/api/auth/me', null, admin)).j.features.reportArchive === false, 'its endpoints answer 404 and the app hides it');
-await call('PUT', '/api/admin/features/reportArchive', { on: true }, admin);
+await nm.hub('PUT', '/flags/reportArchive', { on: true });
 ok((await call('GET', '/api/report-archives', null, admin)).s === 200, 'and on again');
-ok((await call('PUT', '/api/admin/features/nope', { on: false }, admin)).s === 404 && (await call('PUT', '/api/admin/features/invites', { on: 'no' }, admin)).s === 400, 'unknown feature or value');
-ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'feature.off' && e.target === 'Report archive'), 'switching is in the activity log');
+ok((await nm.hub('PUT', '/flags/nope', { on: false })).s === 404 && (await nm.hub('PUT', '/flags/invites', { on: 'no' })).s === 400, 'unknown feature or value');
+ok((await nm.activity()).some((e) => e.action === 'feature.off' && e.target === 'Report archive'), 'switching is in the activity log');
 
 // ── Invite by email ──
 await call('PUT', '/api/admin/settings', { values: { SMTP_HOST: '127.0.0.1', SMTP_PORT: process.env.SINK_PORT, APP_URL: 'https://mileage.example.com' } }, admin);
@@ -171,11 +172,11 @@ ok(/Welcome to Mileage Tracker/.test((await mail.next()).text), 'accepting an in
 ok(!!(await login('gina@example.com', 'gina-pass-1')), 'and she can sign in');
 ok((await call('GET', '/api/users', null, admin)).j.users.find((u) => u.username === 'gina@example.com').invitePending === false, 'no longer waiting');
 ok((await call('POST', `/api/users/${gina.id}/invite`, null, admin)).s === 400, 'an accepted invite is not sent again');
-const acts2 = (await call('GET', '/api/audit', null, admin)).j.entries.map((e) => e.action);
+const acts2 = (await nm.activity()).map((e) => e.action);
 ok(acts2.includes('user.invite') && acts2.includes('user.invite_resent') && acts2.includes('auth.invite_accepted'), 'invites are in the activity log');
-await call('PUT', '/api/admin/features/invites', { on: false }, admin);
+await nm.hub('PUT', '/flags/invites', { on: false });
 ok((await call('POST', '/api/users/invite', { username: 'hal@example.com' }, admin)).s === 404, 'no invites while the feature is off');
-await call('PUT', '/api/admin/features/invites', { on: true }, admin);
+await nm.hub('PUT', '/flags/invites', { on: true });
 
 // ── Alerts ──
 ok((await call('GET', '/api/admin/alerts', null, fredNow)).s === 403, 'alerts are for admins only');
@@ -218,24 +219,22 @@ ok(/^wait=Maintenance mode is on\.$/m.test(readyTxt()), 'so does maintenance mod
 await call('PUT', '/api/admin/settings', { values: { MAINTENANCE_MODE: null } }, admin);
 ok(!/Maintenance mode/.test(readyTxt()), 'until it is off');
 ok((await call('PUT', '/api/admin/settings', { values: { UPDATE_MODE: 'sometimes' } }, admin)).s === 400, 'update mode is checked');
-ok((await call('POST', '/api/admin/updates/install', null, fredNow)).s === 403, 'only admins update');
-r = await call('POST', '/api/admin/updates/check', null, admin);
-ok(r.s === 200 && /action=check\nby=admin/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Check now leaves a request for the updater');
+r = await nm.hub('POST', '/updates/check', {});
+ok(r.s === 200 && /action=check\nby=Network Manager Owner/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Check now leaves a request for the updater');
 ok((await call('GET', '/api/admin/updates', null, admin)).j.waiting, 'which shows as waiting');
 fsx.unlinkSync(`${UD}/request`);
-r = await call('POST', '/api/admin/updates/install', null, admin);
+r = await nm.hub('POST', '/updates/install', {});
 ok(r.s === 200 && /action=install/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Update now');
-ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'update.install' && e.target === '9.9.9'), 'and is in the activity log');
-ok((await call('POST', '/api/admin/updates/check', null, admin)).s === 409, "the updater isn't asked twice at once");
+ok((await nm.activity()).some((e) => e.action === 'update.install' && e.actor === 'Network Manager: Owner'), 'and is in the activity log');
+ok((await nm.hub('POST', '/updates/check', {})).s === 409, "the updater isn't asked twice at once");
 fsx.unlinkSync(`${UD}/request`);
 r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.j.versions.length === 2 && r.j.versions[0].current, 'the kept versions come from the updater');
-ok((await call('POST', '/api/admin/updates/goback', { tag: 'keep-aaa' }, admin)).s === 400, "the running version can't be gone back to");
-ok((await call('POST', '/api/admin/updates/goback', { tag: 'keep-zzz' }, admin)).s === 400, 'nor one that is not kept');
-ok((await call('POST', '/api/admin/updates/goback', { tag: 'keep-v0.9.0' }, fredNow)).s === 403, 'only admins go back');
-r = await call('POST', '/api/admin/updates/goback', { tag: 'keep-v0.9.0' }, admin);
-ok(r.s === 200 && /action=goback\ntag=keep-v0\.9\.0\nby=admin/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Go back to this version leaves a request for the updater');
-ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'update.goback' && e.target === '0.9.0'), 'which is in the activity log');
+ok((await nm.hub('POST', '/updates/go-back', { version: '1.0.0' })).s === 400, "the running version can't be gone back to");
+ok((await nm.hub('POST', '/updates/go-back', { version: '7.7.7' })).s === 400, 'nor one that is not kept');
+r = await nm.hub('POST', '/updates/go-back', { version: '0.9.0' });
+ok(r.s === 200 && /action=goback\ntag=keep-v0\.9\.0\nby=Network Manager Owner/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Go back to this version leaves a request for the updater');
+ok((await nm.activity()).some((e) => e.action === 'update.goback' && e.target === '0.9.0'), 'which is in the activity log');
 fsx.unlinkSync(`${UD}/request`);
 const st = JSON.parse(fsx.readFileSync(`${UD}/status.json`, 'utf8'));
 fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date(Date.now() - 3600e3).toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));
@@ -245,15 +244,14 @@ fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Da
 ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'The last update failed'), 'and so does a failed update');
 
 // Going back holds automatic updates until an admin resumes them.
-ok((await call('POST', '/api/admin/updates/resume', null, admin)).s === 409, "nothing to resume when they aren't held");
+ok((await nm.hub('POST', '/updates/resume', {})).s === 409, "nothing to resume when they aren't held");
 fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), held: true, hold: { at: new Date().toISOString(), by: 'admin', from: '1.1.0', to: '1.0.0' } }));
 r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.j.held && r.j.canResume && r.j.hold.to === '1.0.0', 'a hold shows on the Status page');
 ok((await call('GET', '/api/admin/attention', null, admin)).j.items.some((i) => i.title === 'Automatic updates are held since going back to 1.0.0'), 'and needs attention');
-ok((await call('POST', '/api/admin/updates/resume', null, fredNow)).s === 403, 'only admins resume');
-r = await call('POST', '/api/admin/updates/resume', null, admin);
-ok(r.s === 200 && /action=resume\nby=admin/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Resume automatic updates leaves a request for the updater');
-ok((await call('GET', '/api/audit', null, admin)).j.entries.some((e) => e.action === 'update.resume'), 'which is in the activity log');
+r = await nm.hub('POST', '/updates/resume', {});
+ok(r.s === 200 && /action=resume\nby=Network Manager Owner/.test(fsx.readFileSync(`${UD}/request`, 'utf8')), 'Resume automatic updates leaves a request for the updater');
+ok((await nm.activity()).some((e) => e.action === 'update.resume'), 'which is in the activity log');
 fsx.unlinkSync(`${UD}/request`);
 
 // A kept version older than the database's format can't be gone back to.
@@ -261,7 +259,7 @@ ok((await (await fetch(`${B}/api/health`)).json()).database === 1, 'the health c
 await db.query("UPDATE meta SET value='2' WHERE key='database_format'");
 r = await call('GET', '/api/admin/updates', null, admin);
 ok(r.j.database === 2 && r.j.versions.find((v) => v.tag === 'keep-v0.9.0').readsDatabase === false, "a version that can't read the database is marked");
-r = await call('POST', '/api/admin/updates/goback', { tag: 'keep-v0.9.0' }, admin);
+r = await nm.hub('POST', '/updates/go-back', { version: '0.9.0' });
 ok(r.s === 409 && /can't read the database/.test(r.j.error) && !fsx.existsSync(`${UD}/request`), 'and going back to it is refused');
 await db.query("UPDATE meta SET value='1' WHERE key='database_format'");
 fsx.writeFileSync(`${UD}/status.json`, JSON.stringify({ ...st, updatedAt: new Date().toISOString(), lastUpdate: { at: new Date().toISOString(), ok: false, message: 'Version 9.9.9 did not start in three minutes. Went back to 1.0.0' } }));

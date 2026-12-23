@@ -19,7 +19,7 @@ import {
 import { JOBS, findJob, listJobs, runJob } from './jobs.js';
 import { changelog, checklistLines, lineKey } from './changelog.js';
 import { alertOut, unreadAlerts } from './alerts.js';
-import { updateStatus, requestUpdate } from './updates.js';
+import { updateStatus } from './updates.js';
 import { netdb } from './networkdb.js';
 import { queueEvent, outboxState } from './outbox.js';
 import { appKey } from './tavviapi.js';
@@ -63,7 +63,7 @@ export async function needsAttention() {
   const items = [];
   const add = (level, title, detail, page) => items.push({ level, title, detail, page });
 
-  if (maintenanceOn()) add('warn', 'Maintenance mode is on', 'Only admins can use the server. Turn it off on Site settings.', 'site-settings');
+  if (maintenanceOn()) add('warn', 'Maintenance mode is on', 'Only admins can use the server. Turn it off in the Network Manager (Switches).', 'features');
   const unreadable = unreadableSecrets();
   if (unreadable.length) {
     add('error', "Saved keys can't be read", `${unreadable.join(', ')}: ${keySource()} has changed since they were saved. Enter them again on Site settings.`, 'site-settings');
@@ -264,18 +264,6 @@ api.get('/api/admin/updates', async (req) => {
   return updateStatus();
 });
 
-for (const action of ['check', 'install', 'goback', 'resume']) {
-  api.post(`/api/admin/updates/${action}`, async (req) => {
-    const me = await authenticateAdmin(req);
-    const tag = String(req.body?.tag ?? '');
-    const out = await requestUpdate(action, me.username, tag);
-    const s = await updateStatus();
-    const target = action === 'install' ? s.latest?.version : action === 'goback' ? s.versions?.find((v) => v.tag === tag)?.version : '';
-    await audit(me, `update.${action}`, { target: target || '', ip: req.ip });
-    return out;
-  });
-}
-
 // ───────────────────────── Alerts (the bell) ─────────────────────────
 
 api.get('/api/admin/alerts', async (req) => {
@@ -295,7 +283,7 @@ api.post('/api/admin/alerts/read', async (req) => {
 
 export const featureList = () => Object.entries(FEATURES).map(([name, f]) => ({ name, title: f.name, describe: f.describe, on: feature(name) }));
 
-/** Switch a feature on or off. Used by the app and by an approved request from Claude. */
+/** Switch a feature on or off. Used by the Network Manager (hub.js) and by an approved request from Claude. */
 export async function setFeature(name, on, admin, ip) {
   const f = FEATURES[name];
   if (!f) throw new HttpError(404, `There is no feature called "${name}"`);
@@ -304,16 +292,6 @@ export async function setFeature(name, on, admin, ip) {
   await audit(admin, on ? 'feature.on' : 'feature.off', { target: f.name, ip });
   return featureList().find((x) => x.name === name);
 }
-
-api.get('/api/admin/features', async (req) => {
-  await authenticateAdmin(req);
-  return { features: featureList() };
-});
-
-api.put('/api/admin/features/:name', async (req) => {
-  const me = await authenticateAdmin(req);
-  return { feature: await setFeature(req.params.name, req.body?.on, me, req.ip) };
-});
 
 api.post('/api/admin/settings/test-knowledge-bank', async (req) => {
   const me = await authenticateAdmin(req);
@@ -335,34 +313,6 @@ api.post('/api/admin/settings/test-smb', async (req) => {
   }
 });
 
-// ───────────────────────── Error log ─────────────────────────
-
-export const errorOut = (e) => ({
-  id: Number(e.id), source: e.source, message: e.message, stack: e.stack, context: e.context, count: e.count,
-  firstAt: e.first_at, lastAt: e.last_at, resolvedAt: e.resolved_at,
-});
-
-api.get('/api/admin/errors', async (req) => {
-  await authenticateAdmin(req);
-  const resolved = req.url.searchParams.get('resolved') === '1';
-  const { rows } = await query(
-    `SELECT * FROM error_log WHERE ($1 AND resolved_at IS NOT NULL) OR (NOT $1 AND resolved_at IS NULL) ORDER BY last_at DESC LIMIT 200`, [resolved]);
-  const { rows: [n] } = await query('SELECT count(*) FILTER (WHERE resolved_at IS NULL)::int AS open, count(*) FILTER (WHERE resolved_at IS NOT NULL)::int AS resolved FROM error_log');
-  return { errors: rows.map(errorOut), counts: n };
-});
-
-for (const [action, resolve] of [['resolve', true], ['reopen', false]]) {
-  api.post(`/api/admin/errors/:id/${action}`, async (req) => {
-    const me = await authenticateAdmin(req);
-    const { rows } = await query(
-      `UPDATE error_log SET resolved_at = ${resolve ? 'now()' : 'NULL'} WHERE id=$1 RETURNING *`, [Number(req.params.id) || 0]);
-    if (!rows[0]) throw new HttpError(404, 'That error is no longer in the log');
-    await queueEvent(resolve ? 'error.resolved' : 'error.reopened', { id: String(rows[0].id), message: rows[0].message, by: me.username });
-    await audit(me, resolve ? 'error.resolve' : 'error.reopen', { target: rows[0].message.slice(0, 200), ip: req.ip });
-    return { error: errorOut(rows[0]) };
-  });
-}
-
 // ───────────────────────── Scheduled jobs ─────────────────────────
 
 api.get('/api/admin/jobs', async (req) => {
@@ -379,11 +329,6 @@ api.post('/api/admin/jobs/:id/run', async (req) => {
 });
 
 // ───────────────────────── Release checklist ─────────────────────────
-
-api.get('/api/admin/checklist', async (req) => {
-  await authenticateAdmin(req);
-  return { current: VERSION, versions: await checklist() };
-});
 
 /** Record Pass or Fail for a line, by a person ('person') or Claude ('claude'). result null clears it. */
 export async function markLine({ version, line, result, note = '', checker, by }) {
@@ -406,14 +351,6 @@ export async function markLine({ version, line, result, note = '', checker, by }
   if (checker === 'person') await queueEvent('checklist.marked', { line: found.key, version: v.version, text: found.text, result, by });
   return { version: v.version, key: found.key, text: found.text, result };
 }
-
-api.put('/api/admin/checklist', async (req) => {
-  const me = await authenticateAdmin(req);
-  const b = req.body;
-  const out = await markLine({ version: b.version, line: b.key, result: b.result ?? null, note: b.note, checker: 'person', by: me.username });
-  await audit(me, 'checklist.mark', { target: `${out.version}: ${out.text.slice(0, 150)}`, detail: { result: out.result }, ip: req.ip });
-  return out;
-});
 
 // ───────────────────────── Changelog (everyone) ─────────────────────────
 

@@ -7,6 +7,32 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.15] - 2026-12-23
+
+### Changed
+
+- **Shared admin work is done in the Network Manager.** Settings → Network Manager has a link for each: to-do and approvals,
+  messages, announcements, errors, the activity log, updates, the release checklist and switches (maintenance mode and
+  feature flags). The Status page keeps what needs attention, the version, how the last update went and when new ones
+  install, and Scheduled jobs keeps Run now, for when the Network Manager can't be reached. The update bar opens the
+  Network Manager.
+- The Network Manager's activity log also gets the address each change came from.
+
+### Removed
+
+- The app's own screens for that work: messages from people, announcements, the error log, the activity log, the release
+  checklist, feature flags, maintenance mode, Claude's requests and suggestions, and the buttons to check for, install and
+  go back to a version, with the server addresses only they used (about 800 lines of code). Nothing kept was deleted, and
+  screenshots sent with a problem report can still be downloaded on Settings → Network Manager.
+
+### Try it
+
+- Settings → Network Manager: each of the eight links opens the right page there.
+- Settings → Status → What needs attention: press an item about errors or things to try; it shows the link to that page in the Network Manager.
+- Network Manager → Switches → Mileage Tracker: switch Import journeys off. Reload the app: Journeys has no Import button. Switch it on again.
+- Network Manager → Health → Updates → Mileage Tracker → Check now: the time under On GitHub on the app's Status page changes.
+- Send a problem report with a screenshot from Settings → Help and your data: the report is in the Network Manager's Messages, and the picture downloads from Settings → Network Manager.
+
 ## [1.2.14] - 2026-12-22
 
 ### Added

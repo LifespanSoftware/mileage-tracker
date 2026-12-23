@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { query, withTx } from './db.js';
-import { HttpError, readRaw, sendBytes, sendHtml, sendJson } from './http.js';
+import { HttpError, readRaw, sendBytes, sendHtml } from './http.js';
 import { api } from './api.js';
 import { authenticate, authenticateAdmin, hasPassword, hubPerson, verifyPassword } from './auth.js';
 import { limitAttempts } from './ratelimit.js';
@@ -136,18 +136,12 @@ api.post('/api/feedback/:id/me-too', async (req) => {
 
 // ───────────────────────── Admin: the messages ─────────────────────────
 
-const messageOut = (r) => ({
-  id: r.id, kind: r.kind, name: r.name, email: r.email, text: r.text, page: r.page, version: r.version, errorId: r.error_id,
-  status: r.status, meToo: r.me_too, reply: r.reply, createdAt: r.created_at, user: r.username || null, hasScreenshot: !!r.has_screenshot,
-});
-
-api.get('/api/admin/messages', async (req) => {
+/** The reports with a screenshot, newest first: the Network Manager has the messages, but can't show their pictures. */
+api.get('/api/admin/screenshots', async (req) => {
   await authenticateAdmin(req);
-  const status = req.url.searchParams.get('status');
   const { rows } = await query(
-    `SELECT m.*, u.username, EXISTS (SELECT 1 FROM support_screenshots s WHERE s.message_id = m.id) AS has_screenshot FROM support_messages m LEFT JOIN users u ON u.id = m.user_id
-     WHERE ($1::text IS NULL OR m.status = $1) ORDER BY m.created_at DESC LIMIT 200`, [STATUSES.includes(status) ? status : null]);
-  return { messages: rows.map(messageOut) };
+    `SELECT m.id, m.text, m.created_at FROM support_messages m JOIN support_screenshots s ON s.message_id = m.id ORDER BY m.created_at DESC LIMIT 50`);
+  return { reports: rows.map((r) => ({ id: r.id, text: r.text.slice(0, 200), createdAt: r.created_at })) };
 });
 
 api.get('/api/admin/messages/:id/screenshot', async (req, res) => {
@@ -155,13 +149,6 @@ api.get('/api/admin/messages/:id/screenshot', async (req, res) => {
   const { rows } = UUID_RE.test(req.params.id) ? await query('SELECT mime, data FROM support_screenshots WHERE message_id=$1', [req.params.id]) : { rows: [] };
   if (!rows[0]) throw new HttpError(404, 'That report has no screenshot');
   sendBytes(res, rows[0].mime, rows[0].data);
-});
-
-api.post('/api/admin/messages/:id/status', async (req) => {
-  const admin = await authenticateAdmin(req);
-  if (!UUID_RE.test(req.params.id) || !STATUSES.includes(req.body.status)) throw new HttpError(400, 'Choose a status');
-  await setMessageStatus(req.params.id, req.body.status, admin, req.ip);
-  return { ok: true };
 });
 
 export async function setMessageStatus(id, status, admin, ip) {
@@ -172,16 +159,7 @@ export async function setMessageStatus(id, status, admin, ip) {
   return rows[0];
 }
 
-/** The reply goes by email in the app's name, and is kept with the message. */
-api.post('/api/admin/messages/:id/reply', async (req) => {
-  const admin = await authenticateAdmin(req);
-  const text = clip(req.body.text, 4000).trim();
-  if (!UUID_RE.test(req.params.id) || !text) throw new HttpError(400, 'Write a reply first');
-  await replyToMessage(req.params.id, text, admin, req.ip);
-  return { ok: true };
-});
-
-/** Email a reply in the app's name and keep it with the message. Used here and by the Network Manager (hub.js). */
+/** Email a reply in the app's name and keep it with the message. For the Network Manager (hub.js). */
 export async function replyToMessage(id, text, admin, ip) {
   const { rows } = await query('SELECT * FROM support_messages WHERE id=$1', [id]);
   const m = rows[0];
@@ -207,16 +185,6 @@ export const activeAnnouncements = async () => (await query(
 
 /** The banner, and a notice when the legal copy changed in an important way (people see it once per version). */
 api.get('/api/announcements', async () => ({ announcements: await activeAnnouncements(), legalNotice: await legalNotice() }));
-
-api.get('/api/admin/announcements', async (req) => {
-  await authenticateAdmin(req);
-  const { rows } = await query('SELECT id, text, level, until_at, created_by, created_at FROM announcements ORDER BY created_at DESC LIMIT 50');
-  return { announcements: rows };
-});
-api.post('/api/admin/announcements', async (req) => {
-  const admin = await authenticateAdmin(req);
-  return { ok: true, id: await addAnnouncement(req.body, admin, req.ip) };
-});
 
 /** Adds one, or changes it when it has an id that is already here: the Network Manager gives each of its own an id. */
 export async function addAnnouncement(body, admin, ip) {
@@ -247,7 +215,6 @@ export async function removeAnnouncement(id, admin, ip) {
   await audit(admin, 'announcement.delete', { target: id, ip });
   return { ok: true };
 }
-api.delete('/api/admin/announcements/:id', async (req) => removeAnnouncement(req.params.id, await authenticateAdmin(req), req.ip));
 
 // ───────────────────────── Legal copy from the Network Manager ─────────────────────────
 // The bank pushes the copy with PUT /api/hub/legal. The app keeps its own copy, so the

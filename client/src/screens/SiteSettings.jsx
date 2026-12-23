@@ -1,5 +1,5 @@
-// Settings → Site settings (admins): the site address, email with a test, where backups go with an S3 test,
-// and maintenance mode. Values saved here win over the server's environment variables; passwords and keys
+// Settings → Site settings (admins): the site address, email with a test, and where backups go with an
+// S3 test. Values saved here win over the server's environment variables; passwords and keys
 // are stored encrypted and never shown again.
 import { useState } from 'react';
 import { api } from '../api.js';
@@ -200,38 +200,6 @@ function TestSmb({ configured }) {
   return <button type="button" className="btn btn-quiet" disabled={busy || !configured} onClick={test}>{busy ? 'Testing…' : 'Test SMB'}</button>;
 }
 
-function Maintenance({ data, onSaved }) {
-  const toast = useToast();
-  const [on, setOn] = useState(data.maintenance.on);
-  const saved = data.fields.find((f) => f.name === 'MAINTENANCE_MESSAGE').value;
-  const [message, setMessage] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  async function save(e) {
-    e.preventDefault();
-    if (on && !data.maintenance.on && !confirm('Turn on maintenance mode? Everyone but admins is cut off from the server until you turn it off. The app keeps working on their devices.')) return;
-    setBusy(true);
-    try {
-      await api('PUT', '/admin/settings', { values: { MAINTENANCE_MODE: on ? 'true' : 'false', MAINTENANCE_MESSAGE: message.trim() || null } });
-      toast(on ? 'Maintenance mode is on' : 'Maintenance mode is off');
-      window.dispatchEvent(new Event('mt-site-settings'));
-      onSaved();
-    } catch (err) { toast(errText(err), 'error'); } finally { setBusy(false); }
-  }
-  return (
-    <form className="panel" onSubmit={save}>
-      <h2 className="panel-title">Maintenance mode {data.maintenance.on && <span className="tag tag-off">On</span>}</h2>
-      <p className="muted small">While it's on, only admins can sign in and sync. Everyone else sees the message below; the app keeps working on their devices and syncs when you turn it off.</p>
-      <label className="check mt-s">
-        <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> Maintenance mode on
-      </label>
-      <Field label="Message" hint="Leave empty for the standard one.">
-        {(id) => <input id={id} value={message} maxLength={300} placeholder={data.maintenance.message} onChange={(e) => setMessage(e.target.value)} />}
-      </Field>
-      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save maintenance mode'}</button>
-    </form>
-  );
-}
-
 export function SiteSettingsScreen({ me, back }) {
   const { data, error, reload } = useLoad('/admin/settings');
   // Forms keep what was typed; after a save they start again from what the server now has.
@@ -277,11 +245,10 @@ export function SiteSettingsScreen({ me, back }) {
           {data.updater && (
             <section className="panel">
               <h2 className="panel-title">Updates</h2>
-              <p className="muted small">When and how new versions install is now set on the Status page, in the Updates panel, next to Update now and the versions you can go back to.</p>
+              <p className="muted small">When and how new versions install is now set on the Status page, in the Updates panel.</p>
               <a className="btn btn-quiet btn-small" href="#status">Open Status</a>
             </section>
           )}
-          <Maintenance data={data} onSaved={saved} />
         </div>
       )}
     </div>

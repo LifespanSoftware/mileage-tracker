@@ -285,7 +285,7 @@ ok(r.j.ok && r.j.signIn.ok && r.j.off.includes('Pictures') && r.j.addresses.call
 ok(!JSON.stringify(r.j).includes(process.env.TAVVI_APP_KEY), 'and never shows the key');
 ok((await call('POST', '/api/admin/settings/test-knowledge-bank', null, admin)).j.anthropic === true, 'AI goes through the same key');
 id = await ask();
-await call('POST', `/api/connector/requests/${id}/reject`, null, admin);
+await bank.hub('POST', `/approvals/${id}/refuse`, {});
 ok(await until(() => bank.seen.some((x) => x.path === '/v1/memory/feedback' && x.body.approved === false)), 'so does what the owner says no to');
 
 // ── Pictures on cdn.tavvi.app, and the welcome page's sharing card ──

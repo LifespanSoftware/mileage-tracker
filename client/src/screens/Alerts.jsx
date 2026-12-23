@@ -1,9 +1,8 @@
-// Administration: the alerts behind the bell on Settings, and feature flags.
-import { useEffect, useState } from 'react';
+// Administration: the alerts behind the bell on Settings.
+import { useEffect } from 'react';
 import { api } from '../api.js';
-import { Empty, useToast } from '../ui.jsx';
-import { setFeatures } from '../features.js';
-import { errText, useLoad } from './Admin.jsx';
+import { Empty } from '../ui.jsx';
+import { useLoad } from './Admin.jsx';
 
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const LEVEL = { error: 'Problem', warn: 'Check', info: 'News' };
@@ -45,47 +44,6 @@ export function AlertsScreen({ back }) {
             </li>
           ))}
         </ul>
-      )}
-    </div>
-  );
-}
-
-export function FeaturesScreen({ back }) {
-  const { data, error, reload } = useLoad('/admin/features');
-  const toast = useToast();
-  const [busy, setBusy] = useState(null);
-
-  async function flip(f) {
-    if (f.on && !confirm(`Switch off "${f.title}"? It disappears for everyone until you switch it back on. Nothing is deleted.`)) return;
-    setBusy(f.name);
-    try {
-      const r = await api('PUT', `/admin/features/${f.name}`, { on: !f.on });
-      toast(`${r.feature.title} is ${r.feature.on ? 'on' : 'off'}`);
-      // This device sees the change straight away; others the next time they check in.
-      const me = await api('GET', '/auth/me').catch(() => null);
-      if (me?.features) setFeatures(me.features);
-      reload();
-    } catch (e) { toast(errText(e), 'error'); } finally { setBusy(null); }
-  }
-
-  return (
-    <div className="screen">
-      <Head back={back} title="Feature flags" />
-      <p className="lede">Switch parts of the app off for everyone without a new release, and back on. Switching off hides a feature; nothing is deleted.</p>
-      {error && <p className="notice notice-warn">{error}</p>}
-      {data && (
-        <section className="panel">
-          <ul className="flags">
-            {data.features.map((f) => (
-              <li key={f.name}>
-                <label className="check">
-                  <input type="checkbox" checked={f.on} disabled={busy === f.name} onChange={() => flip(f)} />
-                  <span><strong>{f.title}</strong><span className="muted small flag-describe">{f.describe}</span></span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </section>
       )}
     </div>
   );

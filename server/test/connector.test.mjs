@@ -5,8 +5,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { networkManager } from './network-manager.mjs';
 
 const B = process.env.BASE || 'http://localhost:3000';
+const nm = networkManager(B, process.env.TAVVI_APP_KEY);
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 async function call(method, path, body, token, form) {
@@ -132,28 +134,28 @@ ok((await call('GET', '/api/backups', null, admin)).j.config.keep === 30, 'nothi
 const blockReq = (await tool(access, 'request_user_sign_in', { username: 'Dave', allowed: false, reason: 'Left the company' })).data.request;
 const resolveReq = (await tool(access, 'request_error_resolved', { error_id: seen.id, reason: 'Fixed in 1.2.1' })).data.request;
 r = await call('GET', '/api/connector', null, admin);
-ok(r.j.allowChanges && r.j.requests.filter((x) => x.status === 'pending').length === 3 && r.j.connections.length === 1 && r.j.connections[0].connectedBy === 'admin',
-  'the admin screen lists the connection and the waiting requests');
-ok((await call('GET', '/api/connector', null, dave)).s === 403 && (await call('POST', `/api/connector/requests/${keepReq.id}/approve`, null, dave)).s === 403, 'only admins see and decide requests');
+ok(r.j.allowChanges && (await nm.hub('GET', '/approvals')).j.items.length === 3 && r.j.connections.length === 1 && r.j.connections[0].connectedBy === 'admin',
+  'the admin screen lists the connection, and the Network Manager the waiting requests');
+ok((await call('GET', '/api/connector', null, dave)).s === 403, 'only admins see it');
 
-r = await call('POST', `/api/connector/requests/${keepReq.id}/approve`, null, admin);
-ok(r.j.request.status === 'applied' && (await call('GET', '/api/backups', null, admin)).j.config.keep === 5, 'approving applies the change');
-ok((await call('POST', `/api/connector/requests/${keepReq.id}/approve`, null, admin)).s === 404, 'a request can only be decided once');
-r = await call('POST', `/api/connector/requests/${blockReq.id}/reject`, null, admin);
-ok(r.j.request.status === 'rejected' && (await call('GET', '/api/auth/me', null, dave)).s === 200, 'rejecting changes nothing');
-await call('POST', `/api/connector/requests/${resolveReq.id}/approve`, null, admin);
+r = await nm.approve(keepReq.id);
+ok(r.j.approval.status === 'applied' && (await call('GET', '/api/backups', null, admin)).j.config.keep === 5, 'approving applies the change');
+ok((await nm.approve(keepReq.id)).s === 404, 'a request can only be decided once');
+r = await nm.refuse(blockReq.id);
+ok(r.j.approval.status === 'rejected' && (await call('GET', '/api/auth/me', null, dave)).s === 200, 'rejecting changes nothing');
+await nm.approve(resolveReq.id);
 ok((await tool(access, 'recent_errors')).data.errors.length === 1, 'an approved resolve hides the error');
 await call('POST', '/api/errors', crash, dave);
 ok((await tool(access, 'recent_errors')).data.errors.some((e) => e.id === seen.id && e.times === 3), 'and it comes back if it happens again');
 t = await tool(access, 'list_change_requests');
-ok(t.data.requests.map((x) => x.status).sort().join() === 'applied,applied,rejected' && t.data.requests.every((x) => x.decidedBy === 'admin'), 'Claude can see what was decided');
+ok(t.data.requests.map((x) => x.status).sort().join() === 'applied,applied,rejected' && t.data.requests.every((x) => x.decidedBy === 'Network Manager: Owner'), 'Claude can see what was decided');
 // Approve a block for real, then check its safeguards.
 const block2 = (await tool(access, 'request_user_sign_in', { username: 'dave', allowed: false, reason: 'Left' })).data.request;
-r = await call('POST', `/api/connector/requests/${block2.id}/approve`, null, admin);
-ok(r.j.request.status === 'applied' && (await call('GET', '/api/auth/me', null, dave)).s === 401, 'an approved block signs the person out');
+r = await nm.approve(block2.id);
+ok(r.j.approval.status === 'applied' && (await call('GET', '/api/auth/me', null, dave)).s === 401, 'an approved block signs the person out');
 const self = (await tool(access, 'request_user_sign_in', { username: 'admin', allowed: false, reason: 'test' })).data.request;
-r = await call('POST', `/api/connector/requests/${self.id}/approve`, null, admin);
-ok(r.j.request.status === 'failed' && /own account/.test(r.j.request.result) && (await call('GET', '/api/auth/me', null, admin)).s === 200, "an approval that can't be carried out is recorded as failed");
+r = await nm.approve(self.id);
+ok(r.j.approval.status === 'failed' && /at least one active admin/.test(r.j.approval.result) && (await call('GET', '/api/auth/me', null, admin)).s === 200, "an approval that can't be carried out is recorded as failed");
 const log = (await tool(access, 'activity_log')).data.entries.map((e) => e.action);
 ok(['connector.connect', 'connector.settings', 'change.request', 'change.approve', 'change.reject', 'backup.settings', 'user.update'].every((a) => log.includes(a)), 'all of it is in the activity log');
 
@@ -166,9 +168,8 @@ ok((await tool(access, 'list_suggestions')).data.suggestions.length === 2, 'new 
 ok((await tool(access, 'mark_suggestion_added', { id: sugId })).data.status === 'added' && (await tool(access, 'mark_suggestion_added', { id: sugId })).isError, 'marked as added to the roadmap, once');
 t = await tool(access, 'list_suggestions');
 ok(t.data.suggestions.length === 1 && t.data.suggestions[0].title === 'Second idea', 'added suggestions leave the to-do list');
-r = await call('POST', `/api/connector/suggestions/${t.data.suggestions[0].id}/dismiss`, null, admin);
-ok(r.j.suggestion.status === 'dismissed' && (await tool(access, 'list_suggestions')).data.suggestions.length === 0
-  && (await call('GET', '/api/connector', null, admin)).j.suggestions.length === 1, 'an admin can dismiss a suggestion');
+r = await nm.hub('PATCH', `/todo/${(await nm.hub('GET', '/todo')).j.items.find((i) => i.title === 'Second idea').id}`, { status: 'dismissed' });
+ok(r.j.item.status === 'dismissed' && (await tool(access, 'list_suggestions')).data.suggestions.length === 0, 'an admin can dismiss a suggestion in the Network Manager');
 
 // ── Scheduled jobs and the release checklist ──
 t = await tool(access, 'scheduled_jobs');
@@ -180,9 +181,8 @@ const cv = t.data.versions[0];
 ok(!t.isError && cv.version === t.data.currentVersion && cv.lines[0].line === 1 && cv.lines[0].text && cv.lines[0].person === null, 'checklist lists the Try it lines, numbered');
 t = await tool(access, 'save_check', { version: cv.version, line: 1, result: 'pass', note: 'Read the status: it works' });
 ok(!t.isError && t.data.saved.result === 'pass', 'save_check records Claude\'s check');
-r = await call('GET', '/api/admin/checklist', null, admin);
-const line1 = r.j.versions.find((v) => v.version === cv.version).lines[0];
-ok(line1.claude?.result === 'pass' && line1.claude.note.includes('status') && line1.person === null, "shown in the app beside the person's mark, which it doesn't fill in");
+const [line1] = (await nm.hub('GET', `/checklist?day=${cv.date}`)).j.items;
+ok(line1.automatic?.result === 'pass' && line1.automatic.note.includes('status') && line1.mark === null, "shown in the Network Manager beside the person's mark, which it doesn't fill in");
 ok((await tool(access, 'save_check', { version: cv.version, line: 999, result: 'pass', note: 'x' })).isError, 'unknown line');
 await call('PUT', '/api/connector/settings', { allowChanges: false }, admin);
 ok((await tool(access, 'save_check', { version: cv.version, line: 1, result: 'fail', note: 'x' })).isError, 'save_check needs "Let Claude suggest and request changes"');
@@ -217,7 +217,7 @@ const line2 = (await tool(access, 'checklist', { version: cv.version })).data.ve
 ok(line2.claude.result === 'pass' && /Look at it on a phone/.test(line2.claude.note) && line2.person === null, "the result is Claude's mark, not the person's");
 const approve = async (name, args) => {
   const q = (await tool(access, name, { ...args, reason: 'test' })).data.request;
-  return (await call('POST', `/api/connector/requests/${q.id}/approve`, null, admin)).j.request;
+  return (await nm.approve(q.id)).j.approval;
 };
 ok((await tool(access, 'request_run_job', { job: 'nope', reason: 'x' })).isError, 'an unknown job is refused');
 ok((await approve('request_run_job', { job: 'receipt-tidy' })).status === 'applied', 'an approved job runs');
@@ -239,12 +239,12 @@ const backReq = t.data.request;
 ok(!t.isError && backReq.status === 'pending' && /Go back from 1\.0\.0 to version 0\.9\.0/.test(backReq.summary) && /held until an admin resumes/.test(backReq.summary), 'request_rollback is filed, saying updates will be held');
 const UD = process.env.UPDATE_DIR;
 ok(!fs.existsSync(path.join(UD, 'request')), 'nothing is asked of the updater while it waits');
-r = await call('POST', `/api/connector/requests/${backReq.id}/approve`, null, admin);
-ok(r.j.request.status === 'applied' && /action=goback\ntag=keep-v0\.9\.0\nby=admin asked for by Claude/.test(fs.readFileSync(path.join(UD, 'request'), 'utf8')), 'approving hands it to the updater');
+r = await nm.approve(backReq.id);
+ok(r.j.approval.status === 'applied' && /action=goback\ntag=keep-v0\.9\.0\nby=Network Manager Owner asked for by Claude/.test(fs.readFileSync(path.join(UD, 'request'), 'utf8')), 'approving hands it to the updater');
 fs.unlinkSync(path.join(UD, 'request'));
 t = await tool(access, 'request_update', { reason: 'A fix for the fuel totals is out' });
 ok(!t.isError && t.data.request.status === 'pending' && /to 9\.9\.9/.test(t.data.request.summary) && !fs.existsSync(path.join(UD, 'request')), 'request_update waits for approval too');
-await call('POST', `/api/connector/requests/${t.data.request.id}/reject`, null, admin);
+await nm.refuse(t.data.request.id);
 
 // ── Refreshing and disconnecting ──
 r = await call('POST', '/oauth/token', null, null, { grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId });

@@ -1,7 +1,7 @@
 // Help, support and legal for people using the app: contact, report a problem, suggest an idea, download my data,
 // delete my account (all under Settings → Help and your data), the announcement banner, and the admin's inbox.
 import { useEffect, useState } from 'react';
-import { api, session, saveBlob, OfflineError } from './api.js';
+import { api, session, OfflineError } from './api.js';
 import { shrink } from './receipts.js';
 import { Field, useToast } from './ui.jsx';
 
@@ -179,54 +179,6 @@ function YourData({ user, onDeleted }) {
   );
 }
 
-function AdminInbox() {
-  const toast = useToast();
-  const [messages, setMessages] = useState([]);
-  const [notes, setNotes] = useState([]);
-  const [text, setText] = useState('');
-  const [until, setUntil] = useState('');
-  const load = () => {
-    api('GET', '/admin/messages').then((r) => setMessages(r.messages), () => {});
-    api('GET', '/admin/announcements').then((r) => setNotes(r.announcements), () => {});
-  };
-  useEffect(load, []);
-  const run = async (fn) => { try { await fn(); load(); } catch (err) { toast(err.message, 'error'); } };
-  const screenshot = async (m) => {
-    const res = await fetch(`/api/admin/messages/${m.id}/screenshot`, { headers: { Authorization: `Bearer ${session.token}` } });
-    if (!res.ok) throw new Error('Could not open the screenshot');
-    saveBlob(await res.blob(), `report-${m.id.slice(0, 8)}.${(res.headers.get('content-type') || '').split('/')[1]?.replace('jpeg', 'jpg') || 'png'}`);
-  };
-  const reply = (m) => { const t = window.prompt(`Reply to ${m.email}:`); if (t) run(() => api('POST', `/admin/messages/${m.id}/reply`, { text: t })); };
-  return (
-    <>
-      <section className="panel">
-        <h2 className="panel-title">Messages from people</h2>
-        {messages.length === 0 && <p className="muted small">Nothing yet.</p>}
-        <ul className="plain">{messages.map((m) => (
-          <li key={m.id}><strong>{{ contact: 'Message', problem: 'Problem', idea: 'Idea' }[m.kind]}</strong> · {m.status} · {new Date(m.createdAt).toLocaleDateString('en-GB')}
-            {m.kind === 'idea' && ` · ${m.meToo} me too`}<br />{m.text}
-            <br /><span className="muted small">{[m.name, m.email, m.page && `page ${m.page}`, m.version && `v${m.version}`, m.errorId && `error #${m.errorId}`].filter(Boolean).join(' · ')}</span>
-            <br />{m.email && <button type="button" className="btn btn-quiet" onClick={() => reply(m)}>Reply by email</button>}
-            {m.hasScreenshot && <button type="button" className="btn btn-quiet" onClick={() => run(() => screenshot(m))}>Download screenshot</button>}
-            {m.status !== 'closed' && <button type="button" className="btn btn-quiet" onClick={() => run(() => api('POST', `/admin/messages/${m.id}/status`, { status: 'closed' }))}>Close</button>}
-          </li>))}</ul>
-      </section>
-      <section className="panel">
-        <h2 className="panel-title">Announcements</h2>
-        <p className="muted small">A banner everyone sees until they dismiss it or it ends.</p>
-        <ul className="plain">{notes.map((n) => (
-          <li key={n.id}>{n.text} <span className="muted small">{n.until_at ? `until ${new Date(n.until_at).toLocaleDateString('en-GB')}` : 'no end date'}</span>{' '}
-            <button type="button" className="btn btn-quiet" onClick={() => run(() => api('DELETE', `/admin/announcements/${n.id}`))}>Remove</button></li>))}</ul>
-        <form onSubmit={(e) => { e.preventDefault(); run(async () => { await api('POST', '/admin/announcements', { text, until: until || undefined }); setText(''); setUntil(''); }); }}>
-          <Field label="Announcement">{(id) => <input id={id} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} />}</Field>
-          <Field label="Show until (optional)">{(id) => <input id={id} type="date" value={until} onChange={(e) => setUntil(e.target.value)} />}</Field>
-          <button type="submit" className="btn btn-primary" disabled={!text.trim()}>Add announcement</button>
-        </form>
-      </section>
-    </>
-  );
-}
-
 export function SupportScreen({ user, back, onDeleted }) {
   return (
     <div className="screen">
@@ -237,7 +189,6 @@ export function SupportScreen({ user, back, onDeleted }) {
       <Message kind="idea" />
       <EmailPrefs />
       <YourData user={user} onDeleted={onDeleted} />
-      {user.isAdmin && <AdminInbox />}
     </div>
   );
 }

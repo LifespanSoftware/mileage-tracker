@@ -14,12 +14,14 @@ import { RatesScreen } from './screens/Rates.jsx';
 import { FuelScreen } from './screens/Fuel.jsx';
 import { ReportScreen } from './screens/Report.jsx';
 import { MoreScreen, useSyncStatus } from './screens/More.jsx';
-import { UsersScreen, BackupsScreen, ActivityScreen } from './screens/Admin.jsx';
+import { UsersScreen, BackupsScreen } from './screens/Admin.jsx';
 import { ConnectorScreen } from './screens/Connector.jsx';
-import { StatusScreen, ErrorLogScreen, JobsScreen, ChecklistScreen } from './screens/Status.jsx';
+import { NetworkManagerScreen } from './screens/NetworkManager.jsx';
+import { managedUrl } from './network-manager.js';
+import { StatusScreen, JobsScreen } from './screens/Status.jsx';
 import { ChangelogScreen } from './screens/Changelog.jsx';
 import { SiteSettingsScreen } from './screens/SiteSettings.jsx';
-import { AlertsScreen, FeaturesScreen } from './screens/Alerts.jsx';
+import { AlertsScreen } from './screens/Alerts.jsx';
 import { setFeatures, useFeature } from './features.js';
 import { setCurrency, onCurrencyChange } from './currency.js';
 import { SupportScreen, Announcements } from './Support.jsx';
@@ -36,7 +38,7 @@ const TABS = [
 const SUBPAGES = {
   users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more',
   status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more', 'site-settings': 'more',
-  alerts: 'more', features: 'more',
+  alerts: 'more', features: 'more', 'network-manager': 'more',
 };
 // Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
 const FOR_EVERYONE = ['report-archive', 'company-dates', 'changelog', 'support'];
@@ -143,12 +145,8 @@ function Shell({ user, setUser, signOut }) {
   const archiveOn = useFeature('reportArchive');
   const [maintenance, setMaintenance] = useState(null);
   useEffect(() => {
-    if (!user.isAdmin) return undefined;
-    const check = () => api('GET', '/auth/options').then((o) => setMaintenance(o?.maintenance || null), () => {});
-    check();
-    // Site settings says when it has changed maintenance mode.
-    window.addEventListener('mt-site-settings', check);
-    return () => window.removeEventListener('mt-site-settings', check);
+    if (!user.isAdmin) return;
+    api('GET', '/auth/options').then((o) => setMaintenance(o?.maintenance || null), () => {});
   }, [user.isAdmin, rawRoute]);
   const { banner, hide: hideBanner } = useUpdateNotice(user.isAdmin, rawRoute);
   const claimStartDay = meta.claimStartDay || 1;
@@ -159,7 +157,7 @@ function Shell({ user, setUser, signOut }) {
     <div className="app">
       <KeyboardShortcuts />
       {maintenance && (
-        <a className="syncbar syncbar-maintenance" href="#site-settings">Maintenance mode is on: only admins can use the server. Turn it off on Site settings.</a>
+        <a className="syncbar syncbar-maintenance" href="#features">Maintenance mode is on: only admins can use the server. Turn it off in the Network Manager.</a>
       )}
       <Announcements />
       <SyncBar status={status} pending={pending} />
@@ -176,17 +174,15 @@ function Shell({ user, setUser, signOut }) {
         {page === 'more' && <MoreScreen user={user} onUser={setUser} onSignOut={signOut} go={go} />}
         {page === 'users' && <UsersScreen me={user} back={() => go('more')} />}
         {page === 'backups' && <BackupsScreen back={() => go('more')} />}
-        {page === 'activity' && <ActivityScreen back={() => go('more')} />}
+        {page === 'network-manager' && <NetworkManagerScreen back={() => go('more')} />}
+        {['activity', 'errors', 'checklist', 'features'].includes(page) && <NetworkManagerScreen key={page} only={page} back={() => go('more')} />}
         {page === 'connector' && <ConnectorScreen back={() => go('more')} />}
         {page === 'status' && <StatusScreen back={() => go('more')} />}
-        {page === 'errors' && <ErrorLogScreen back={() => go('more')} />}
         {page === 'jobs' && <JobsScreen back={() => go('more')} />}
-        {page === 'checklist' && <ChecklistScreen back={() => go('more')} />}
         {page === 'changelog' && <ChangelogScreen back={() => go('more')} />}
         {page === 'site-settings' && <SiteSettingsScreen me={user} back={() => go('more')} />}
         {page === 'alerts' && <AlertsScreen back={() => go('more')} />}
         {page === 'support' && <SupportScreen user={user} back={() => go('more')} onDeleted={() => signOut(0)} />}
-        {page === 'features' && <FeaturesScreen back={() => go('more')} />}
       </main>
       <nav className="tabbar" aria-label="Main">
         {TABS.map((t) => (
@@ -233,7 +229,9 @@ function UpdateBar({ banner, onHide }) {
         {banner.whatsNew && <span className="updatebar-news">{banner.whatsNew}</span>}
       </p>
       <div className="updatebar-actions">
-        <a className="btn btn-small updatebar-go" href={banner.canInstall ? '#status?install=1' : '#status'}>{banner.canInstall ? 'Update now' : 'How to update'}</a>
+        {banner.canInstall
+          ? <a className="btn btn-small updatebar-go" href={managedUrl('updates')} target="_blank" rel="noopener">Update in the Network Manager</a>
+          : <a className="btn btn-small updatebar-go" href="#status">How to update</a>}
         <a className="btn btn-small updatebar-more" href={banner.newsUrl || '#status'} {...(banner.newsUrl ? { target: '_blank', rel: 'noreferrer' } : {})}>See what's new</a>
         <button type="button" className="updatebar-hide" onClick={onHide} aria-label={`Hide until the version after ${banner.newVersion}`}>×</button>
       </div>

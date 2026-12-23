@@ -9,10 +9,10 @@ an issue if you'd like to pick one up or propose something new.
 
 This section tracks feature requests that came from people using the app,
 as opposed to the rest of this file, which is ideas gathered by scanning
-the codebase. There's nothing here yet — this is a new public project and
-no one has filed a feature request issue so far.
+the codebase. There's nothing here yet: no one has filed a feature request
+issue so far.
 
-**Have an idea?** [Open a feature request](https://github.com/christopherdally/mileage-tracker/issues/new?template=feature_request.md)
+**Have an idea?** [Open a feature request](https://github.com/LifespanSoftware/mileage-tracker/issues/new?template=feature_request.md)
 describing what you're trying to do and what's in the way. Requests that
 get traction (reactions, duplicates, follow-up comments) get listed here
 with a link back to the issue, so this section becomes a running record of
@@ -25,9 +25,11 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 1.2.14 built what was left of the "Help, support and legal", Tavvi.app and connector tables. Still open:
 
-- **Try it with the real network**: set the app key (README, Tavvi.app), then the Try-it lines of 1.2.14. Everything was tested against a stand-in only.
+- **Finish the move to the network database**: Mileage Tracker has run on it since 22 December 2026. The way back stays open until
+  21 January 2027; after that, remove it with the app's own database and backup code (NETWORK_DATABASE.md, step 4).
 - **Removing someone at Tavvi.app too** when they delete their account here: waits for the bank's `DELETE /v1/account/grants/{sub}`.
-- **Email authentication**: publish SPF, DKIM and DMARC (`p=none`, then `p=quarantine`) for the sending domain; the app only checks them and alerts.
+- **Email authentication**: the domains have SPF and DMARC at `p=none` with reports (23 December 2026). After two to four weeks of
+  clean reports, move DMARC to `p=quarantine`.
 - **Email preferences**: only one optional email exists (the monthly reminder); add its kind to `EMAIL_KINDS` in `server/src/emails.js` when another is added.
 
 ## Money & locale
@@ -86,5 +88,5 @@ To match the other apps' admin areas. What good looks like, and which app to cop
 
 ---
 
-Have a suggestion not listed here? [Open a feature request](https://github.com/christopherdally/mileage-tracker/issues/new?template=feature_request.md) —
+Have a suggestion not listed here? [Open a feature request](https://github.com/LifespanSoftware/mileage-tracker/issues/new?template=feature_request.md) —
 see [Contributing](README.md#contributing) in the README.

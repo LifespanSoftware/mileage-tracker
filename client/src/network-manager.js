@@ -4,6 +4,7 @@ const BASE = 'https://ai.lifespansoftware.com/network/';
 
 export const MANAGED = {
   work: { hash: 'work', title: 'To-do and approvals', does: 'Approve or refuse what Claude asked for and new sign-ups; ideas and suggestions' },
+  people: { hash: 'people', title: 'People', does: 'Find, approve, block or delete someone, here and in your other apps' },
   messages: { hash: 'hubinbox', title: 'Messages', does: 'Read and answer messages and problem reports' },
   announcements: { hash: 'announce', title: 'Announcements', does: 'The banner everyone sees' },
   errors: { hash: 'health:errors', title: 'Errors', does: 'Problems on the server and in the app, to resolve' },

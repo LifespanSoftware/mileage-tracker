@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.16] - 2026-12-24
+
+### Added
+
+- **People in the Network Manager.** Network Manager → People in apps lists everyone here with their role, when they joined
+  and how many journeys they have, never the journeys themselves. An admin can approve or refuse someone waiting, block or
+  unblock them, download their data, and delete them after typing their email address. Each one is in the activity log
+  with who asked. Settings → Users stays, and Settings → Network Manager has the link.
+
+### Fixed
+
+- Deleting someone on Settings → Users now also removes their saved report files and the screenshots they sent, as Delete my
+  account already did.
+
+### Try it
+
+- Network Manager → People in apps: everyone on Settings → Users is there, with the same number of journeys.
+- Block a test person there: they're signed out here and can't sign in. Unblock them: they can.
+- Delete a test person there: they're gone from Settings → Users, and the Network Manager's activity log says who did it.
+- Settings → Network Manager → People: it opens People in apps.
+
 ## [1.2.15] - 2026-12-23
 
 ### Changed

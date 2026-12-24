@@ -17,11 +17,13 @@ import { getKeep, backupSchedule, runBackup, exclusive, NETWORK_RESTORE } from '
 import { maintenanceOn, maintenanceMessage, saveSettings } from './settings.js';
 import {
   STATUSES, activeAnnouncements, addAnnouncement, hubMessage, removeAnnouncement, replyToMessage, saveLegal, setMessageStatus,
+  exportFor,
 } from './support.js';
 import { TODO_STATUSES, PRIORITIES, addTodo, changeTodo, listTodo } from './ideas.js';
 import { approveUser, rejectUser, waitingUser } from './signup.js';
+import { findUser, isLastAdmin, setBlocked, deleteUser } from './people.js';
 
-export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'data'];
+export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'people', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'data'];
 export const ROLES = ['admin', 'user'];
 const HUB_VERSION = '1';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -106,6 +108,52 @@ async function decide({ id, actor, ip }, approve) {
     return { ok: true, approval: { id, kind: 'new_user', status: approve ? 'applied' : 'rejected' } };
   }
   return { ok: true, approval: approvalOut(await decideChange(id, approve, actor, ip)) };
+}
+
+// Who uses the app. Only counts go with them, never journeys, and their role is changed in Network Manager → Accounts.
+const PERSON_STATUS = `CASE WHEN NOT u.is_active THEN 'blocked' WHEN u.pending_approval THEN 'waiting' WHEN u.invited_at IS NOT NULL THEN 'invited' ELSE 'active' END`;
+const PERSON_SQL = `SELECT u.*, ${PERSON_STATUS} AS status,
+    (SELECT max(last_seen_at) FROM sessions s WHERE s.user_id=u.id) AS last_seen_at,
+    (SELECT count(*)::int FROM trips t WHERE t.user_id=u.id AND NOT t.deleted) AS trip_count,
+    (SELECT max(trip_date)::text FROM trips t WHERE t.user_id=u.id AND NOT t.deleted) AS last_trip
+  FROM users u`;
+const personOut = (u) => ({
+  id: u.id, name: u.display_name || u.username, email: u.email || (u.username.includes('@') ? u.username : ''), username: u.username,
+  role: u.is_admin ? 'admin' : 'user', status: u.status, tavvi_sub: u.tavvi_sub || null, two_step: !!u.totp_enabled,
+  created_at: u.created_at, last_seen_at: u.last_seen_at,
+  facts: [{ label: 'Journeys', value: u.trip_count }, ...(u.last_trip ? [{ label: 'Last journey', value: u.last_trip }] : [])],
+  approval_id: u.status === 'waiting' && u.email_confirmed ? waitingUser(u).id : null,
+});
+async function people({ q }) {
+  const take = takeOf(q);
+  const after = UUID_RE.test(q.get('cursor') || '') ? q.get('cursor') : null;
+  const { rows } = await query(
+    `${PERSON_SQL} WHERE ($1 = '' OR strpos(lower(u.username || ' ' || u.display_name || ' ' || COALESCE(u.email, '')), lower($1)) > 0)
+       AND ($2 = '' OR ${PERSON_STATUS} = $2) AND ($3::uuid IS NULL OR u.username > (SELECT username FROM users WHERE id=$3))
+     ORDER BY u.username LIMIT $4`, [clip(q.get('q'), 100), clip(q.get('status'), 20), after, take + 1]);
+  return page(rows, take, personOut);
+}
+async function onePerson({ id }) {
+  const { rows } = await query(`${PERSON_SQL} WHERE u.id=$1`, [(await findUser(id)).id]);
+  return personOut(rows[0]);
+}
+async function block({ id, actor, ip }, on) {
+  await setBlocked(id, on, actor, ip);
+  return { ok: true, person: await onePerson({ id }) };
+}
+async function exportPerson({ id, actor, ip }) {
+  const u = await findUser(id);
+  await audit(actor, 'account.export', { target: u.username, ip });
+  return { filename: `mileage-tracker-${u.username}.json`, data: await exportFor(u) };
+}
+async function deletePerson({ id, body, actor, ip }) {
+  const u = await findUser(id);
+  const typed = clip(body.confirm, 200).toLowerCase();
+  if (!typed || ![u.username, u.email].some((v) => v && v.toLowerCase() === typed)) throw bad("That isn't their email address or username");
+  if (await isLastAdmin(u)) throw new HttpError(409, 'There must always be at least one active admin');
+  await deleteUser(u);
+  await audit(actor, 'user.delete', { target: u.username, ip });
+  return { ok: true };
 }
 
 const errorOut = (e) => ({
@@ -242,6 +290,8 @@ const READS = {
   'GET messages/:id': async ({ id }) => withThread(await messageRow(id)),
   'GET todo': async ({ q }) => ({ items: await listTodo(q.get('status')), next: null }),
   'GET approvals': approvals,
+  'GET people': people,
+  'GET people/:id': onePerson,
   'GET errors': errors,
   'GET errors/:id': oneError,
   'GET audit': auditList,
@@ -277,6 +327,10 @@ const ACTIONS = {
   'POST todo/:id/roadmap': (c) => editTodo(c, { status: 'added' }, 'added_to_roadmap'),
   'POST approvals/:id/approve': (c) => decide(c, true),
   'POST approvals/:id/refuse': (c) => decide(c, false),
+  'POST people/:id/block': (c) => block(c, true),
+  'POST people/:id/unblock': (c) => block(c, false),
+  'POST people/:id/export': exportPerson,
+  'POST people/:id/delete': deletePerson,
   'POST errors/:id/resolve': (c) => setResolved(c, true),
   'POST errors/:id/reopen': (c) => setResolved(c, false),
   'POST jobs/:id/run': async ({ id, actor, ip }) => {

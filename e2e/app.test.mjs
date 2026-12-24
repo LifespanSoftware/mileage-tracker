@@ -504,7 +504,7 @@ try {
   await tablet.locator('.back').click();
   await tablet.getByRole('button', { name: /^Network Manager/ }).click();
   await tablet.getByRole('heading', { name: 'Network Manager' }).waitFor();
-  await assertCount(tablet.getByRole('navigation', { name: 'Network Manager' }).getByRole('link'), 8);
+  await assertCount(tablet.getByRole('navigation', { name: 'Network Manager' }).getByRole('link'), 9);
 
   await tablet.locator('.back').click();
   await tablet.getByRole('link', { name: "What's new", exact: true }).click();

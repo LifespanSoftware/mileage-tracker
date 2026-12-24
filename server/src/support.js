@@ -14,7 +14,7 @@ import { audit } from './audit.js';
 import { maintenanceOn, maintenanceMessage, setting } from './settings.js';
 import { mailWorking, sendBranded, smtpConfigured } from './mail.js';
 import { logError } from './errors.js';
-import { deleteReportObject } from './backup.js';
+import { deleteUser } from './people.js';
 import * as pages from './pages.js';
 import { queueEvent } from './outbox.js';
 import { ideaTodo } from './ideas.js';
@@ -319,12 +319,7 @@ api.post('/api/me/delete', async (req) => {
     const { rows } = await query('SELECT count(*)::int AS n FROM users WHERE is_admin AND is_active AND id <> $1', [me.id]);
     if (!rows[0].n) throw new HttpError(409, 'You are the only administrator. Make someone else an administrator first.');
   }
-  const archives = await rowsOf('SELECT object_key FROM report_archives WHERE user_id=$1', me.id);
-  await query('DELETE FROM support_screenshots WHERE message_id IN (SELECT id FROM support_messages WHERE user_id=$1)', [me.id]);
-  // Everything of theirs goes with the row (every table points at users with ON DELETE CASCADE); their messages stay, unlinked.
-  await query('DELETE FROM sessions WHERE user_id=$1', [me.id]);
-  await query('DELETE FROM users WHERE id=$1', [me.id]);
-  for (const a of archives) await Promise.resolve(deleteReportObject(a.object_key)).catch(() => {});
+  await deleteUser(me);
   await audit(null, 'account.delete', { target: me.username, ip: req.ip });
   return { ok: true };
 });

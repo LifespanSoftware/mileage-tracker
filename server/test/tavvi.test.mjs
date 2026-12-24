@@ -39,6 +39,36 @@ ok((await bank.hub('GET', '/nothing-here')).s === 404, 'an address the app does 
 r = await bank.hub('GET', '/status');
 ok(r.j.version && r.j.database.ok && Array.isArray(r.j.needs_attention) && r.j.counts.users === 2, 'status', r.j);
 
+// ── People ──
+r = await bank.hub('GET', '/people?q=ERIN');
+const erinRow = r.j.items?.[0];
+ok(r.s === 200 && r.j.items.length === 1 && erinRow.name === 'Erin' && erinRow.email === 'erin@example.com' && erinRow.role === 'user' && erinRow.status === 'active'
+  && erinRow.facts[0].value === 0 && !JSON.stringify(erinRow).includes('scrypt'), 'people finds someone by part of their name, with no secrets', r.j);
+r = await bank.hub('GET', '/people?limit=1');
+const two = await bank.hub('GET', `/people?limit=1&cursor=${r.j.next}`);
+ok(r.j.items[0].username === 'admin' && two.j.items[0].id === erinRow.id && two.j.next === null, 'the list goes page by page', [r.j, two.j]);
+const boss = r.j.items[0];
+ok((await bank.hub('GET', '/people?status=blocked')).j.items.length === 0, 'and by status');
+ok((await bank.hub('GET', '/people/not-an-id')).s === 404, 'an unknown person is a 404');
+ok((await bank.hub('POST', `/people/${erinRow.id}/block`, {}, { actor: null })).s === 400, 'blocking needs to say who asked');
+await call('POST', '/api/users', { username: 'gail@example.com', password: 'gailpass1', displayName: 'Gail', mustChangePassword: false }, admin);
+const gailToken = (await call('POST', '/api/auth/login', { username: 'gail@example.com', password: 'gailpass1' })).j.token;
+const gail = (await bank.hub('GET', '/people?q=gail')).j.items[0];
+r = await bank.hub('POST', `/people/${gail.id}/block`, {});
+ok(r.s === 200 && r.j.person.status === 'blocked' && (await call('GET', '/api/auth/me', null, gailToken)).s === 401
+  && (await call('POST', '/api/auth/login', { username: 'gail@example.com', password: 'gailpass1' })).s !== 200, 'a blocked person is signed out and cannot sign in', r.j);
+await bank.hub('POST', `/people/${gail.id}/unblock`, {});
+ok((await call('POST', '/api/auth/login', { username: 'gail@example.com', password: 'gailpass1' })).s === 200 && (await call('GET', '/api/auth/me', null, gailToken)).s === 401, 'unblocked, they sign in again; the old sign-in stays ended');
+await db.query('UPDATE users SET is_active=false, tavvi_blocked=true WHERE id=$1', [gail.id]);
+ok((await bank.hub('POST', `/people/${gail.id}/unblock`, {})).s === 409, "a block from Tavvi.app isn't lifted here");
+ok((await bank.hub('POST', `/people/${boss.id}/block`, {})).s === 409 && (await bank.hub('POST', `/people/${boss.id}/delete`, { confirm: 'admin' })).s === 409, 'the last admin is neither blocked nor deleted');
+r = await bank.hub('POST', `/people/${gail.id}/export`, {});
+ok(r.s === 200 && r.j.data.account.username === 'gail@example.com' && Array.isArray(r.j.data.journeys), 'their data can be downloaded');
+ok((await bank.hub('POST', `/people/${gail.id}/delete`, { confirm: 'erin@example.com' })).s === 400 && (await bank.hub('POST', `/people/${gail.id}/delete`, {})).s === 400, 'a delete needs their own email');
+ok((await bank.hub('POST', `/people/${gail.id}/delete`, { confirm: 'Gail@example.com' })).s === 200 && (await bank.hub('GET', `/people/${gail.id}`)).s === 404, 'and with it they are gone');
+r = (await db.query("SELECT action FROM audit_log WHERE target='gail@example.com' AND actor LIKE 'Network Manager: %' ORDER BY id")).rows.map((x) => x.action);
+ok(r.join() === 'user.update,user.update,account.export,user.delete', 'each is in the activity log, with who asked', r);
+
 // ── Messages, ideas and their events ──
 await call('POST', '/api/feedback', { kind: 'problem', text: 'The report is blank', page: 'report' }, erin);
 await call('POST', '/api/feedback', { kind: 'idea', text: 'Dark mode\nplease' }, erin);

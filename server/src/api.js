@@ -140,8 +140,10 @@ export async function checkSignIn({ username: rawName, password: rawPassword, co
   const { rows } = await query('SELECT * FROM users WHERE username = $1', [username]);
   const user = rows[0];
   const ok = await verifyPassword(password, user?.password_hash || DUMMY_HASH);
-  // With Tavvi.app only, the recovery address lets administrators in with their password here, and nobody else.
+  // With Tavvi.app only, a password here would skip its two-step. The recovery address lets an administrator in for 24
+  // hours after create-admin was run for them on the server, and nobody else.
   if (!user || !ok || !user.is_active || (tavviOnly && !user.is_admin)) return { error: 'Wrong username or password' };
+  if (tavviOnly && !(user.recovery_until > new Date())) return { error: 'The recovery address is closed. Sign in with your Tavvi.app account, or run create-admin on the server to open it for 24 hours.' };
   // Someone who signed themselves up gets in only after confirming their email address (and, when an admin approves people, after that).
   if (!user.email_confirmed) return { error: 'Confirm your email address first: use the link in the email we sent you.' };
   if (user.pending_approval) return { error: 'An administrator has not approved your account yet. You will get an email when they do.' };

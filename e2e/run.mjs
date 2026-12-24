@@ -56,9 +56,11 @@ if (!process.env.ONLY || process.env.ONLY === 'app') {
 }
 // Tavvi.app sign-in and the accessibility checks, on a server of their own.
 if (!process.env.ONLY || process.env.ONLY === 'network') {
+  const dbUrl = new URL(process.env.TEST_DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/postgres');
+  dbUrl.pathname = '/mileage_test_e2e_network';
   const net = { ADMIN_PASSWORD: 'first-admin-pass', APP_URL: 'http://127.0.0.1:3201', TAVVI_PORT: '3298', TAVVI_ISSUER: 'http://127.0.0.1:3298', TAVVI_API_URL: 'http://127.0.0.1:3298', TAVVI_APP_KEY: 'tk_e2e', SIGN_IN_MODE: 'both' };
   code ||= await withServer({ db: 'mileage_test_e2e_network', port: 3201, env: net, clientDir }, (base) =>
-    run(process.execPath, [path.join(here, 'network.test.mjs')], { BASE: base, ...net }));
+    run(process.execPath, [path.join(here, 'network.test.mjs')], { BASE: base, DATABASE_URL: dbUrl.href, ...net }));
 }
 // A speed check of the main pages, and that a real page load is counted.
 if (!process.env.ONLY || process.env.ONLY === 'speed') {

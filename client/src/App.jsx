@@ -263,7 +263,7 @@ function Login({ onLogin, expiredFor }) {
   const [canReset, setCanReset] = useState(false);
   const [signIn, setSignIn] = useState('local');
   const [robot, setRobot] = useState(null);
-  // With Tavvi.app only, /#local still has the password form, so an administrator can get back in.
+  // With Tavvi.app only, /#local still has the password form, for an administrator let back in from the server (create-admin).
   const recovery = location.hash === '#local';
   const tavvi = useTavviReturn(onLogin);
   const [canSignUp, setCanSignUp] = useState(false);

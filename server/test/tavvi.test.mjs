@@ -1,5 +1,7 @@
 // Tests for the Tavvi.app network: the hub the Network Manager calls (/api/hub), the events the app sends it, and Sign in
 // with Tavvi.app. A stand-in Tavvi.app (fake-tavvi.mjs) listens on TAVVI_PORT; the server is pointed at it.
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { fakeTavvi } from './fake-tavvi.mjs';
 import { startSmtpSink } from './smtp-sink.mjs';
@@ -303,7 +305,22 @@ ok(back.status === 401 && /Only administrators/.test(await back.text()), 'someon
 // ── Tavvi.app only, the recovery address, and switched off ──
 await set({ SIGN_IN_MODE: 'tavvi' });
 ok((await call('POST', '/api/auth/login', { username: 'admin', password: 'adminpass123' })).s === 401, 'with Tavvi.app only, a password is not enough');
-ok((await call('POST', '/api/auth/login', { username: 'admin', password: 'adminpass123', recovery: true })).s === 200, 'but an administrator can use the recovery address');
+const recover = async (password) => call('POST', '/api/auth/login', { username: 'locked@example.com', password, recovery: true });
+await db.query("INSERT INTO users (username, display_name, password_hash, is_admin) SELECT 'locked@example.com', 'Lou', password_hash, true FROM users WHERE username='admin'");
+r = await recover('adminpass123');
+ok(r.s === 401 && /create-admin/.test(r.j.error), "and an administrator's doesn't work at the recovery address either, until it's opened on the server", r);
+const command = spawnSync(process.execPath, [fileURLToPath(new URL('../src/create-admin.js', import.meta.url)), 'locked@example.com', 'back-in-again-1'], { env: process.env, encoding: 'utf8' });
+ok(command.status === 0, 'create-admin runs beside the server', command.stderr);
+const left = async () => (await db.query("SELECT extract(epoch FROM recovery_until - now())::float / 3600 AS h FROM users WHERE username='locked@example.com'")).rows[0].h;
+const hours = await left();
+ok(hours > 23.9 && hours <= 24, 'it opens the recovery address for 24 hours', hours);
+ok((await recover('back-in-again-1')).s === 200, 'where the new password works');
+ok((await call('POST', '/api/auth/login', { username: 'locked@example.com', password: 'back-in-again-1' })).s === 401, 'and nowhere else');
+await db.query("UPDATE users SET recovery_until = now() - interval '1 minute' WHERE username='locked@example.com'");
+ok((await recover('back-in-again-1')).s === 401, 'it closes by itself after that');
+await db.query("UPDATE users SET recovery_until = now() + interval '1 hour', tavvi_sub = 'locked-1' WHERE username='locked@example.com'");
+ok((await finish(await signIn({ sub: 'locked-1', email: 'locked@example.com', role: 'admin', amr: ['otp'] }))).s === 200, 'signing in with Tavvi.app works');
+ok((await left()) === null && (await recover('back-in-again-1')).s === 401, 'and closes the recovery address at once');
 ok((await call('POST', '/api/auth/login', { username: 'erin@example.com', password: 'erinpass1', recovery: true })).s === 401, 'and nobody else');
 await set({ SIGN_IN_MODE: 'local' });
 ok((await signIn({ sub: 'erin-1', email: 'erin@example.com' })).status === 403, 'switched off, Tavvi.app sign-in is refused');

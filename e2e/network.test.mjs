@@ -2,7 +2,9 @@
 // accessibility check (axe, WCAG 2.2 AA) of the public pages and the app's main screens, light and dark.
 // run.mjs starts it on a second server with TAVVI_* set.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { fakeTavvi } from '../server/test/fake-tavvi.mjs';
 
 const require = createRequire(import.meta.url);
@@ -73,7 +75,7 @@ try {
   await phone.getByText('Details saved, here and in your Tavvi.app account (LoopyKin too)').waitFor();
   step('Sign in with Tavvi.app Account, Your Lifespan apps, and a name saved to both');
 
-  // ── Tavvi.app only: no password form, except at the recovery address ──
+  // ── Tavvi.app only: no password form, except at the recovery address once create-admin has opened it on the server ──
   await page.locator('form').filter({ hasText: 'How people sign in' }).getByLabel('How people sign in').selectOption('tavvi');
   await page.getByRole('button', { name: 'Save tavvi.app' }).click();
   await page.getByText('Saved', { exact: true }).waitFor();
@@ -86,8 +88,13 @@ try {
   await other.getByLabel('Email or username').fill('admin@example.com');
   await other.getByLabel('Password').fill('my-own-secret-99');
   await other.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await other.getByText('The recovery address is closed').waitFor();
+  execFileSync(process.execPath, [fileURLToPath(new URL('../server/src/create-admin.js', import.meta.url)), 'locked@example.com', 'back-in-again-1']);
+  await other.getByLabel('Email or username').fill('locked@example.com');
+  await other.getByLabel('Password').fill('back-in-again-1');
+  await other.getByRole('button', { name: 'Sign in', exact: true }).click();
   await other.getByRole('navigation', { name: 'Main' }).waitFor();
-  step('Tavvi.app only hides the password form, and /#local still lets an administrator in');
+  step('Tavvi.app only hides the password form, and /#local lets an administrator in once it is opened on the server');
 
   // ── Accessibility ──
   for (const scheme of ['light', 'dark']) {

@@ -85,7 +85,7 @@ Use this if you'd rather manage the database as a separate Dokploy service.
 - **Health check**: `https://<your-domain>/api/health` returns `{"ok":true}`.
 - **Locked out**: in Dokploy open the app container's terminal and run
   `npm run create-admin -- admin@example.com 'a-new-password'`
-  (this also turns off two-step sign-in for that account)
+  (this also turns off two-step sign-in for that account; with Tavvi.app only, sign in at `/#local` within 24 hours)
 - **Updates**: push to the branch and redeploy (or turn on auto-deploy). Phones show "A new version is ready" and reload when tapped.
 - `ADMIN_PASSWORD` is only used when the database has no users. After first sign-in it's no longer needed and can be removed from the environment.
 

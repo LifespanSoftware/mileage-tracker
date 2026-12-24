@@ -10,6 +10,7 @@ import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from 
 import { mailConfigured, appUrl, sendBranded } from './mail.js';
 import { maintenanceOn, maintenanceMessage, feature, features, currency, signupMode, selfSignupOpen, signInMode } from './settings.js';
 import { audit } from './audit.js';
+import { findUser, isLastAdmin, deleteUser } from './people.js';
 import { logError } from './errors.js';
 import { count } from './usage.js';
 import { readReceipt, receiptAiReady } from './ai.js';
@@ -423,17 +424,6 @@ api.post('/api/auth/2fa/disable', async (req) => {
 
 // ───────────────────────── User administration ─────────────────────────
 
-async function otherActiveAdmins(id) {
-  const { rows } = await query('SELECT count(*)::int AS n FROM users WHERE is_admin AND is_active AND id <> $1', [id]);
-  return rows[0].n;
-}
-async function findUser(id) {
-  if (!UUID_RE.test(id)) throw new HttpError(404, 'User not found');
-  const { rows } = await query('SELECT * FROM users WHERE id=$1', [id]);
-  if (!rows[0]) throw new HttpError(404, 'User not found');
-  return rows[0];
-}
-
 api.get('/api/users', async (req) => {
   await authenticateAdmin(req);
   const { rows } = await query(`
@@ -544,7 +534,7 @@ api.patch('/api/users/:id', async (req) => {
   const b = req.body;
   const isAdmin = b.isAdmin === undefined ? u.is_admin : !!b.isAdmin;
   const isActive = b.isActive === undefined ? u.is_active : !!b.isActive;
-  if (u.is_admin && u.is_active && (!isAdmin || !isActive) && (await otherActiveAdmins(u.id)) === 0) {
+  if ((!isAdmin || !isActive) && (await isLastAdmin(u))) {
     throw new HttpError(400, 'There must always be at least one active admin');
   }
   if (u.id === me.id && !isActive) throw new HttpError(400, "You can't disable your own account");
@@ -591,10 +581,10 @@ api.delete('/api/users/:id', async (req) => {
   const me = await authenticateAdmin(req);
   const u = await findUser(req.params.id);
   if (u.id === me.id) throw new HttpError(400, "You can't delete your own account");
-  if (u.is_admin && u.is_active && (await otherActiveAdmins(u.id)) === 0) {
+  if (await isLastAdmin(u)) {
     throw new HttpError(400, 'There must always be at least one active admin');
   }
-  await query('DELETE FROM users WHERE id=$1', [u.id]); // cascades to trips and rates
+  await deleteUser(u);
   await audit(me, 'user.delete', { target: u.username, ip: req.ip });
   return { ok: true };
 });

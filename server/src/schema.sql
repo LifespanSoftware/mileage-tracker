@@ -448,6 +448,8 @@ CREATE TABLE IF NOT EXISTS usage_counts (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_sub TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_profile_version BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tavvi_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+-- With Tavvi.app only: until when this administrator's password works at /#local (create-admin opens it for 24 hours).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_until TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS users_tavvi_sub ON users (tavvi_sub) WHERE tavvi_sub IS NOT NULL;
 CREATE TABLE IF NOT EXISTS tavvi_seen_tokens (
   jti        TEXT PRIMARY KEY,

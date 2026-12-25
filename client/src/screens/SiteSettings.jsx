@@ -26,7 +26,7 @@ const FIELD = {
       ['local,smb', 'Server folder and SMB share'], ['s3,smb', 'S3 bucket and SMB share'], ['local,s3,smb', 'All three']],
   },
   TAVVI_APP_KEY: { label: 'App key', hint: 'From the Network Manager: Apps, Mileage Tracker, App key. One key for sign-in, the hub, memory, AI and pictures' },
-  SIGN_IN_MODE: { label: 'How people sign in', hint: 'Both is a good way to start. With Tavvi.app only, administrators can still use a password at your site address followed by /#local', choices: [['', 'Password here (default)'], ['both', 'Both'], ['tavvi', 'Tavvi.app only']] },
+  SIGN_IN_MODE: { label: 'How people sign in', hint: 'Both is a good way to start. With Tavvi.app only, no password works. If Tavvi.app is down, create-admin on the server opens your site address followed by /#local to an administrator for 24 hours', choices: [['', 'Password here (default)'], ['both', 'Both'], ['tavvi', 'Tavvi.app only']] },
   TAVVI_ADMIN_TWO_STEP: { label: 'Administrators need two-step sign-in at Tavvi.app', choices: [['', 'Yes (default)'], ['true', 'Yes'], ['false', 'No']] },
   TAVVI_CLIENT_ID: { label: 'Name in the Network Manager', hint: 'Only if it is not mileage' },
   TAVVI_API_URL: { label: 'Address', hint: 'Only if it is not https://api.tavvi.app', type: 'url' },

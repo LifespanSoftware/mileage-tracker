@@ -1,6 +1,6 @@
 // Sign in with Tavvi.app (TAVVI_INTEGRATION.md), through @lifespan/account-client, which does the OpenID Connect part. The
 // app keeps its own users and its usual 60-day session, so working offline is unchanged. Site settings choose how people
-// sign in: with a password here, either way, or with Tavvi.app only (administrators keep the recovery address /#local).
+// sign in: with a password here, either way, or with Tavvi.app only (create-admin on the server opens the recovery address /#local to an administrator for 24 hours).
 import crypto from 'node:crypto';
 import { createTavviClient, hasTwoStep, tavviLinks } from '@lifespan/account-client';
 import { query } from './db.js';
@@ -117,6 +117,8 @@ async function create(claims, { role }) {
 
 /** Hand the finished sign-in over: a one-time code in the address, that only this browser (its cookie) can use. */
 async function handOff(user, { next }) {
+  // Tavvi.app works again, so an open recovery address (create-admin) closes at once.
+  await query('UPDATE users SET recovery_until=NULL WHERE id=$1 AND recovery_until IS NOT NULL', [user.id]);
   const code = crypto.randomBytes(32).toString('base64url');
   const secret = crypto.randomBytes(32).toString('base64url');
   const connector = next.startsWith('/oauth/authorize?');

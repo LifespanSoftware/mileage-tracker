@@ -182,7 +182,7 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 One key joins the app to its owner's Tavvi.app network. In the Network Manager open Apps → Mileage Tracker, make an app key and switch on Sign-in, Hub, Memory, AI and Pictures. Save the key under Site settings → Tavvi.app, press **Test Tavvi.app** and enter the three addresses it shows (callback, sign-out, events) in the Network Manager. Then choose how people sign in: password here (default), both, or Tavvi.app only.
 
 - **Sign in with Tavvi.app Account.** An existing account is found by its confirmed email address and linked once its password is given. Someone new needs an invite (here or there), unless sign-up is open. Administrators need two-step sign-in at Tavvi.app, and nobody can skip two-step they switched on here.
-- **Locked out?** With Tavvi.app only, administrators can still use a password at `https://your-site/#local`, or make one with `npm run create-admin`.
+- **Locked out?** With Tavvi.app only, no password works, because it would skip Tavvi.app's two-step. If Tavvi.app is down, run `npm run create-admin` on the server: the password you give works at `https://your-site/#local` for 24 hours, or until that administrator signs in with Tavvi.app.
 - **People.** Network Manager → People in apps lists everyone here with their role, when they joined and how many journeys they have (never the journeys), and can approve, block, download the data of or delete them, by the same rules as Settings → Users.
 - **The hub.** The Network Manager calls `/api/hub` with a signature made from the same key, and the app sends it events every minute (Scheduled jobs → Send events to the Network Manager). Nothing is sent or answered without a key.
 - **What never leaves:** journeys, fuel, receipts, reports and problem-report screenshots.
@@ -232,7 +232,7 @@ Everyone can open **What's new** from the version number at the bottom of Settin
 
 - **Locked out?** Create or reset an admin from the server:
   `docker compose exec app npm run create-admin -- admin 'new-password'`
-  This also turns off two-step sign-in for that account.
+  This also turns off two-step sign-in for that account. With Tavvi.app only, sign in at `/#local` within 24 hours.
 - **Add a person:** Settings → Users → Invite by email sends them a link to choose their own password (it works for 7 days; Send the invite again replaces it). Or Add user, then give them their username and password.
 - **Forgotten password:** with `SMTP_HOST` and `APP_URL` set, the sign-in screen shows "Forgot your password?", which emails a link that works once for an hour. It goes to the username when that is an email address, otherwise to the optional email address saved for the account (Settings → Users → Edit); with neither, set a new password in Settings → Users.
 - **Two-step sign-in:** each person turns it on in Settings with an authenticator app and saves their recovery codes. They can then add passkeys (fingerprint, face or screen lock) to sign in without typing a code; this needs the site on HTTPS (or localhost), and `APP_URL`'s host is the passkey's domain, so changing the address makes existing passkeys stop working. If someone loses both, edit them in Settings → Users and tick "Turn off their two-step sign-in".

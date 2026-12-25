@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.17] - 2026-12-25
+
+### Changed
+
+- With **Tavvi.app only**, an administrator's password no longer works at `/#local`: it skipped the Tavvi.app account's
+  two-step sign-in. If Tavvi.app is down, `create-admin` on the server opens that address to one administrator for 24 hours,
+  or until they next sign in with Tavvi.app.
+
+### Try it
+
+- With Tavvi.app only, open `/#local` in a private window and sign in as an administrator: it's refused, and says to use Tavvi.app.
+- Run `create-admin` for your account on the server (README, Locked out): the password works at `/#local`. Sign in with Tavvi.app afterwards, and it's refused there again.
+
 ## [1.2.16] - 2026-12-24
 
 ### Added
@@ -15,12 +28,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
   and how many journeys they have, never the journeys themselves. An admin can approve or refuse someone waiting, block or
   unblock them, download their data, and delete them after typing their email address. Each one is in the activity log
   with who asked. Settings → Users stays, and Settings → Network Manager has the link.
-
-### Changed
-
-- With **Tavvi.app only**, an administrator's password no longer works at `/#local`: it skipped the Tavvi.app account's
-  two-step sign-in. If Tavvi.app is down, `create-admin` on the server opens that address to one administrator for 24 hours,
-  or until they next sign in with Tavvi.app.
 
 ### Fixed
 
@@ -33,8 +40,6 @@ and this project follows [Semantic Versioning](https://semver.org/).
 - Block a test person there: they're signed out here and can't sign in. Unblock them: they can.
 - Delete a test person there: they're gone from Settings → Users, and the Network Manager's activity log says who did it.
 - Settings → Network Manager → People: it opens People in apps.
-- With Tavvi.app only, open `/#local` in a private window and sign in as an administrator: it's refused, and says to use Tavvi.app.
-- Run `create-admin` for your account on the server (README, Locked out): the password works at `/#local`. Sign in with Tavvi.app afterwards, and it's refused there again.
 
 ## [1.2.15] - 2026-12-23
 

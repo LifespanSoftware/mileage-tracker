@@ -465,3 +465,12 @@ CREATE TABLE IF NOT EXISTS tavvi_handoffs (
 
 -- Replaced by the Tavvi.app app key (1.2.14).
 DELETE FROM site_settings WHERE key IN ('KNOWLEDGE_BANK_URL', 'KNOWLEDGE_BANK_KEY', 'HUB_API_KEY');
+
+-- Who has which paid plan, as the Network Manager last said (plans.js; the plans themselves are in meta, 'plans'). Kept by
+-- Tavvi.app id, because it can come before their first visit. Times stay as text, as sent, so an older message is told apart.
+CREATE TABLE IF NOT EXISTS plan_people (
+  tavvi_sub TEXT PRIMARY KEY,
+  plan      TEXT,
+  until_at  TEXT,
+  sent_at   TEXT NOT NULL
+);

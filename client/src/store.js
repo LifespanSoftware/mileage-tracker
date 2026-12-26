@@ -89,7 +89,7 @@ export class Store {
         liveVehicles: vehicles.filter((v) => !v.deleted).sort((a, b) => a.name.localeCompare(b.name)),
         files: this.files,
         pendingFiles: files.filter((f) => !f.uploaded && !f.failed).length,
-        pending: [...trips, ...rates, ...fuel, ...vehicles].filter((r) => r.dirty).length + files.filter((f) => !f.uploaded && !f.failed).length,
+        pending: [...trips, ...rates, ...fuel, ...vehicles].filter((r) => r.dirty || r.rejected === 'plan').length + files.filter((f) => !f.uploaded && !f.failed).length,
         meta: this.meta,
       };
     }

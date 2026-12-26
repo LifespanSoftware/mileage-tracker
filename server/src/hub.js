@@ -21,9 +21,10 @@ import {
 } from './support.js';
 import { TODO_STATUSES, PRIORITIES, addTodo, changeTodo, listTodo } from './ideas.js';
 import { approveUser, rejectUser, waitingUser } from './signup.js';
+import { plans } from './plans.js';
 import { findUser, isLastAdmin, setBlocked, deleteUser } from './people.js';
 
-export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'people', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'data'];
+export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'people', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'plans', 'data'];
 export const ROLES = ['admin', 'user'];
 const HUB_VERSION = '1';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -279,6 +280,14 @@ async function stats({ q }) {
   return statsFor(day);
 }
 
+/** Paid plans: the plans themselves, and one person's (plans.js). */
+async function plansCall(method, path, { body, actor, ip }) {
+  const r = await plans.hub(method, path, body);
+  if (r.status !== 200) throw new HttpError(r.status, r.body.error);
+  if (method === 'PUT' && path === '/plans') await audit(actor, 'hub.plans', { target: body.state, ip });
+  return r.body;
+}
+
 // ───────────────────────── The addresses ─────────────────────────
 // "METHOD path" with :id for the one changing part. A path in ACTIONS changes something, so it needs X-Hub-Actor.
 
@@ -302,6 +311,7 @@ const READS = {
   'GET stats': stats,
   'GET maintenance': maintenance,
   'GET flags': async () => ({ items: featureList().map(flagOut), next: null }),
+  'GET plans': (c) => plansCall('GET', '/plans', c),
   'GET data': () => netdb.status(),
   'GET announcements': async () => ({ items: await activeAnnouncements(), next: null }),
 };
@@ -353,6 +363,8 @@ const ACTIONS = {
   },
   'PUT maintenance': setMaintenance,
   'PUT flags/:id': async ({ id, body, actor, ip }) => ({ ok: true, ...flagOut(await setFeature(id, body.on, actor, ip)) }),
+  'PUT plans': (c) => plansCall('PUT', '/plans', c),
+  'PUT plans/people/:id': (c) => plansCall('PUT', `/plans/people/${encodeURIComponent(c.id)}`, c),
   'POST announcements': async ({ body, actor, ip }) => ({ ok: true, id: await addAnnouncement(body, actor, ip) }),
   'DELETE announcements/:id': async ({ id, actor, ip }) => removeAnnouncement(id, actor, ip),
 };
@@ -362,6 +374,7 @@ function route(method, path) {
   const parts = path.split('/').filter(Boolean);
   const tries = [[parts.join('/'), undefined]];
   if (parts.length > 1) tries.push([[parts[0], ':id', ...parts.slice(2)].join('/'), decodeURIComponent(parts[1])]);
+  if (parts.length === 3) tries.push([`${parts[0]}/${parts[1]}/:id`, decodeURIComponent(parts[2])]);
   for (const [p, id] of tries) {
     const key = `${method} ${p}`;
     if (READS[key]) return { run: READS[key], action: false, id };

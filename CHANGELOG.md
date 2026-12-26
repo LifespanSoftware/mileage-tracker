@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.18] - 2026-12-26
+
+### Added
+
+- **Ready for paid plans, and off.** The Network Manager can sell plans for Mileage Tracker and say how many journeys a month
+  and how many vehicles each includes. Until it's switched on there, nobody has a limit and nothing looks different. Once it's
+  on, Settings shows "Your plan", and a journey or vehicle over the plan says so before it's saved. Nothing already recorded is
+  ever taken away, and one made offline stays on the phone, marked, until there's room for it. Admins have no limit.
+
+### Try it
+
+- Network Manager → Plans: Mileage Tracker is listed with Journeys a month and Vehicles, and is off; Settings here shows no plan.
+- Network Manager → Plans: set Mileage Tracker to Testing with a free plan of 1 vehicle: your own Settings shows "Your plan", and adding a second vehicle says why it can't be added. Switch it back to Off: the plan goes after a sync.
+
 ## [1.2.17] - 2026-12-25
 
 ### Changed

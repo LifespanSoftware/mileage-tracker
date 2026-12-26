@@ -6,11 +6,12 @@ import { Field, Segmented, parseNum, useToast } from '../ui.jsx';
 import { today, uuid, roundTenth, fmtMiles, fmtRate, fmtPounds, rateUnit } from '../util.js';
 import { rateForTrip } from '../calc.js';
 import { VehicleField } from '../VehicleField.jsx';
+import { journeysOverPlan } from '../plan.js';
 import { defaultVehicleId } from '../vehicles.js';
 
 /** Add or edit one journey. `trip` is undefined when adding. */
 export function TripForm({ trip, onDone, compact = false }) {
-  const { liveTrips, liveRates, liveFuel, liveVehicles } = useStore();
+  const { liveTrips, liveRates, liveFuel, liveVehicles, meta } = useStore();
   const toast = useToast();
   const [picked, setPicked] = useState(undefined);
   const vehicleId = trip
@@ -76,6 +77,7 @@ export function TripForm({ trip, onDone, compact = false }) {
     ev.preventDefault();
     const errs = {};
     if (!date) errs.date = 'Choose the date of the journey';
+    else if (!trip && journeysOverPlan(meta.plan, liveTrips, [date])) errs.date = journeysOverPlan(meta.plan, liveTrips, [date]);
     if (mode === 'odo') {
       if (s === null || Number.isNaN(s)) errs.start = 'Enter the odometer reading at the start';
       if (e === null || Number.isNaN(e)) errs.end = 'Enter the odometer reading at the end';

@@ -23,6 +23,7 @@ import {
   getKeep, setKeep, pruneBackups, MAX_KEEP, deleteBackupFile, exclusive, TARGETS, smbConfigured, NETWORK_RESTORE,
 } from './backup.js';
 import { netdb } from './networkdb.js';
+import { overPlan, standingOf } from './plans.js';
 
 export const api = createRouter();
 
@@ -680,7 +681,7 @@ const rateOut = (p) => ({
 /**
  * Two-way sync.
  *   Request: { epoch, cursor, trips, rates, fuel, vehicles }  — this device's unsynced changes
- *   Reply:   { epoch, reset, cursor, trips, rates, fuel, vehicles, rejected } — everything changed on the server after `cursor`
+ *   Reply:   { epoch, reset, cursor, trips, rates, fuel, vehicles, rejected, plan } — everything changed on the server after `cursor`
  * Conflicts: the most recent edit wins (by the editing device's updatedAt). Deletes are tombstones
  * (deleted=true) so other devices find out. `reset` means the server was restored from a backup:
  * the device should throw away its synced copy and keep only what this reply contains.
@@ -695,6 +696,8 @@ api.post('/api/sync', async (req) => {
   let cursor = Math.max(0, Math.floor(Number(req.body.cursor) || 0));
   const rejected = [];
   const added = { trips: 0, fuel: 0 };
+  // Rows over their plan stay on the device, marked, and are taken when there's room (sync.js sends them again).
+  const plan = await standingOf(me);
 
   const out = await withTx(async (c) => {
     // Serialise syncs per user so the pull cursor can never skip a row committed out of order.
@@ -718,6 +721,7 @@ api.post('/api/sync', async (req) => {
     for (const raw of inVehicles) {
       const v = cleanVehicle(raw);
       if (!v) { rejected.push({ kind: 'vehicle', id: raw?.id ?? null }); continue; }
+      if (await overPlan(c, plan, 'vehicles', me.id, v)) { rejected.push({ kind: 'vehicle', id: v.id, reason: 'plan' }); continue; }
       await c.query(
         `INSERT INTO vehicles (id,user_id,name,deleted,client_updated_at)
          VALUES ($1,$2,$3,$4,$5)
@@ -747,6 +751,7 @@ api.post('/api/sync', async (req) => {
     for (const raw of inTrips) {
       const t = cleanTrip(raw);
       if (!t) { rejected.push({ kind: 'trip', id: raw?.id ?? null }); continue; }
+      if (await overPlan(c, plan, 'journeys_month', me.id, t)) { rejected.push({ kind: 'trip', id: t.id, reason: 'plan' }); continue; }
       const saved = await c.query(
         `INSERT INTO trips (id,user_id,trip_date,description,start_odometer,end_odometer,miles,rate_override_pence,deleted,client_updated_at,vehicle_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -798,7 +803,7 @@ api.post('/api/sync', async (req) => {
   });
   count('journeys_added', added.trips);
   count('fuel_added', added.fuel);
-  return { ...out, rejected };
+  return { ...out, rejected, plan };
 });
 
 // ───────────────────────── Errors in the app on a device ─────────────────────────

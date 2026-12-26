@@ -39,5 +39,6 @@ export async function deleteUser(u) {
   await query('DELETE FROM support_screenshots WHERE message_id IN (SELECT id FROM support_messages WHERE user_id=$1)', [u.id]);
   // Every table points at users with ON DELETE CASCADE; their messages stay, unlinked.
   await query('DELETE FROM users WHERE id=$1', [u.id]);
+  await query('DELETE FROM plan_people WHERE tavvi_sub=$1', [u.tavvi_sub]);
   for (const a of archives) await Promise.resolve(deleteReportObject(a.object_key)).catch(() => {});
 }

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { overPlan, journeysOverPlan } from '../src/plan.js';
+const plan = { plan: 'Free', limits: [{ key: 'journeys_month', name: 'Journeys a month', max: 2 }, { key: 'vehicles', name: 'Vehicles', max: null }] };
+const trips = [{ tripDate: '2026-12-01' }, { tripDate: '2026-12-09' }, { tripDate: '2026-11-30' }];
+assert.equal(overPlan(null, 'vehicles', 99), null);
+assert.equal(overPlan(plan, 'vehicles', 99), null);
+assert.match(overPlan(plan, 'journeys_month', 2), /^Your plan \(Free\) includes 2 journeys a month, and you have 2\./);
+assert.equal(journeysOverPlan(null, trips, ['2026-12-20']), null);
+assert.equal(journeysOverPlan(plan, trips, ['2026-11-02', '2026-10-01']), null);
+assert.match(journeysOverPlan(plan, trips, ['2026-10-01', '2026-12-20']), /you have 2/);
+assert.match(journeysOverPlan(plan, trips, ['2026-11-02', '2026-11-03']), /you have 1/);
+console.log('Paid plan tests passed');

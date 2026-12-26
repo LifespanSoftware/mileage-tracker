@@ -3,6 +3,7 @@ import { store, useStore } from '../store.js';
 import { syncSoon } from '../sync.js';
 import { rateForTrip } from '../calc.js';
 import { readJourneys } from '../import.js';
+import { journeysOverPlan } from '../plan.js';
 import { Empty, SearchBox, Sheet, useToast } from '../ui.jsx';
 import { searchList, tripText } from '../search.js';
 import { useFeature } from '../features.js';
@@ -26,7 +27,7 @@ export function TripRow({ trip, rates, onOpen }) {
             {hasOdo && <span className="num">{trip.startOdometer} to {trip.endOdometer}</span>}
             {r.pence === null ? <span className="warn-text">No rate</span> : <span>{fmtRate(r.pence)}{r.source === 'custom' ? ' custom' : ''}</span>}
             {trip.dirty && <span className="pending-dot" title="Waiting to sync">Not synced</span>}
-            {trip.rejected && <span className="warn-text">Server rejected this entry</span>}
+            {trip.rejected && <span className="warn-text">{trip.rejected === 'plan' ? 'Only on this device: over your plan' : 'Server rejected this entry'}</span>}
           </span>
         </span>
         <span className="trip-miles num">{fmtMiles(trip.miles)}</span>
@@ -37,7 +38,7 @@ export function TripRow({ trip, rates, onOpen }) {
 
 /** Bring in journeys from a CSV file: choose it, check what was found, then add them. */
 function ImportJourneys({ onDone }) {
-  const { liveTrips, liveVehicles } = useStore();
+  const { liveTrips, liveVehicles, meta } = useStore();
   const toast = useToast();
   const pick = useRef(null);
   const [found, setFound] = useState(null);
@@ -54,6 +55,8 @@ function ImportJourneys({ onDone }) {
   }
 
   async function add() {
+    const full = journeysOverPlan(meta.plan, liveTrips, found.rows.map((r) => r.tripDate));
+    if (full) return toast(full, 'error');
     await store.saveMany('trips', found.rows.map((r) => ({ id: uuid(), ...r, deleted: false })));
     syncSoon();
     toast(`Imported ${plural(found.rows.length, 'journey')}`);

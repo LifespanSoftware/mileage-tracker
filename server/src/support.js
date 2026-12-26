@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { query, withTx } from './db.js';
 import { HttpError, readRaw, sendBytes, sendHtml } from './http.js';
 import { api } from './api.js';
+import { standingOf } from './plans.js';
 import { authenticate, authenticateAdmin, hasPassword, hubPerson, verifyPassword } from './auth.js';
 import { limitAttempts } from './ratelimit.js';
 import { audit } from './audit.js';
@@ -293,7 +294,7 @@ export async function exportFor(me) {
   return {
     exportedAt: new Date().toISOString(), app: 'Mileage Tracker', version: VERSION,
     account: { username: me.username, displayName: me.display_name, email: me.email || '', isAdmin: me.is_admin, vehicle: me.vehicle, twoStepOn: !!me.totp_enabled, createdAt: me.created_at },
-    ratePeriods: rates, journeys: trips, fuelPurchases: fuel, vehicles, reportSettings, savedReports: archives,
+    ratePeriods: rates, journeys: trips, fuelPurchases: fuel, vehicles, reportSettings, savedReports: archives, plan: await standingOf(me),
     receiptFiles: receipts.map((r) => ({ ...r, download: `/api/files/${r.id}` })), signedInDevices: sessions, messagesYouSent: messages,
     note: 'Receipt photos are not inside this file: each one can be downloaded from the address beside it while you are signed in.',
   };

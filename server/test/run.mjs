@@ -56,6 +56,7 @@ const SUITES = [
     }, clientDir: clientDir(),
   },
   { file: 'networkdb.test.mjs', db: 'mileage_test_netdb', port: 3193, env: { ...admin, TAVVI_PORT: '3294', TAVVI_API_URL: 'http://127.0.0.1:3294', TAVVI_APP_KEY: 'tk_netdb_test' } },
+  { file: 'plans.test.mjs', db: 'mileage_test_plans', port: 3200, env: { ...admin, ...network } },
   { file: 'search.test.mjs', db: 'mileage_test_search', port: 3189, env: {}, clientDir: clientDir() },
   {
     file: 'security.test.mjs', db: 'mileage_test_security', port: 3184,

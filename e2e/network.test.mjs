@@ -75,6 +75,36 @@ try {
   await phone.getByText('Details saved, here and in your Tavvi.app account (LoopyKin too)').waitFor();
   step('Sign in with Tavvi.app Account, Your Lifespan apps, and a name saved to both');
 
+  // ── Paid plans in testing: this admin sees their plan and why another vehicle or journey can't be added; off, nothing shows ──
+  const sendPlans = (state, at) => bank.hub('PUT', '/plans', {
+    state, at, url: 'https://tavvi.test/plans/mileage', testers: ['admin-1'],
+    plans: [{ key: 'free', name: 'Free', free: true, limits: { journeys_month: 1, vehicles: 0 } }],
+  });
+  assert.equal((await sendPlans('testing', '2026-12-26T12:00:00.000Z')).s, 200);
+  await phone.reload();
+  await phone.getByRole('heading', { name: 'Your plan: Free (testing)' }).waitFor();
+  await phone.getByText('Journeys this month: 0 of 1').waitFor();
+  await checkAxe(phone, 'settings with a plan');
+  await phone.getByRole('button', { name: 'Add vehicle' }).click();
+  await phone.locator('dialog[open]').getByLabel('Vehicle').fill('Test car');
+  await phone.locator('dialog[open]').getByRole('button', { name: 'Add vehicle' }).click();
+  await phone.getByText('Your plan (Free) includes 0 vehicles, and you have 0.').waitFor();
+  if (process.env.SHOT) await phone.screenshot({ path: process.env.SHOT });
+  await phone.keyboard.press('Escape');
+  await phone.goto(`${BASE}/#log`);
+  await phone.getByText('Miles', { exact: true }).click();
+  await phone.getByLabel('Business miles').fill('5');
+  await phone.getByRole('button', { name: 'Save journey' }).click();
+  await phone.getByText('Saved 5').first().waitFor();
+  await phone.getByLabel('Business miles').fill('6');
+  await phone.getByRole('button', { name: 'Save journey' }).click();
+  await phone.getByText('Your plan (Free) includes 1 journeys a month, and you have 1.').waitFor();
+  assert.equal((await sendPlans('off', '2026-12-26T12:01:00.000Z')).s, 200);
+  await phone.goto(`${BASE}/#more`);
+  await phone.getByRole('button', { name: 'Sync now' }).click();
+  await phone.getByRole('heading', { name: /^Your plan/ }).waitFor({ state: 'detached' });
+  step('Paid plans: the plan shows and stops at its numbers in testing, and goes when plans are off');
+
   // ── Tavvi.app only: no password form, except at the recovery address once create-admin has opened it on the server ──
   await page.locator('form').filter({ hasText: 'How people sign in' }).getByLabel('How people sign in').selectOption('tavvi');
   await page.getByRole('button', { name: 'Save tavvi.app' }).click();

@@ -32,7 +32,9 @@ async function syncOnce() {
   for (let round = 0; round < 50; round++) {
     let room = BATCH;
     const take = (kind) => {
-      const rows = [...store[kind].values()].filter((r) => r.dirty).slice(0, room);
+      const all = [...store[kind].values()];
+      // Rows the person's plan had no room for go again once each sync: there may be room now.
+      const rows = [...all.filter((r) => r.dirty), ...(round ? [] : all.filter((r) => !r.dirty && r.rejected === 'plan'))].slice(0, room);
       room -= rows.length;
       return rows;
     };
@@ -61,14 +63,14 @@ async function syncOnce() {
     }
     if (res.reset) {
       // Server data was restored from a backup (or this is a new device): drop the synced copy.
-      const clean = (kind) => [...store[kind].values()].filter((r) => !r.dirty).map((r) => r.id);
+      const clean = (kind) => [...store[kind].values()].filter((r) => !r.dirty && r.rejected !== 'plan').map((r) => r.id);
       await store.remove('trips', clean('trips'));
       await store.remove('rates', clean('rates'));
       await store.remove('fuel', clean('fuel'));
       await store.remove('vehicles', clean('vehicles'));
     }
 
-    const rejected = new Set((res.rejected || []).map((r) => r.id));
+    const rejected = new Map((res.rejected || []).map((r) => [r.id, r.reason || true]));
     const tidy = (kind, list) => {
       // Rows we sent that the server accepted (or overruled with a newer copy) are no longer pending.
       const fromServer = new Set((res[kind] || []).map((r) => r.id));
@@ -76,7 +78,7 @@ async function syncOnce() {
       for (const row of list) {
         const now = store[kind].get(row.id);
         if (!now || now.updatedAt !== sent.get(row.id) || fromServer.has(row.id)) continue;
-        out.push({ ...now, dirty: false, rejected: rejected.has(row.id) });
+        out.push({ ...now, dirty: false, rejected: rejected.get(row.id) || false });
       }
       return out;
     };
@@ -87,6 +89,7 @@ async function syncOnce() {
     await store.put('fuel', [...merge('fuel', res.fuel || []), ...tidy('fuel', dirtyFuel)]);
     await store.setMeta('epoch', res.epoch);
     await store.setMeta('cursor', res.cursor);
+    if (JSON.stringify(res.plan ?? null) !== JSON.stringify(store.meta.plan ?? null)) await store.setMeta('plan', res.plan ?? null);
 
     const stillDirty = [...store.vehicles.values(), ...store.rates.values(), ...store.trips.values(), ...store.fuel.values()].some((r) => r.dirty);
     if (!store.meta.periodSettings?.dirty && (!stillDirty || sent.size === 0)) break;

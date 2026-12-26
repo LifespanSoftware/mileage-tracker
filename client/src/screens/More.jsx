@@ -7,6 +7,8 @@ import { uuid } from '../util.js';
 import { TwoStepPanel } from '../TwoStep.jsx';
 import { DevicesPanel } from '../Devices.jsx';
 import { TavviPanel } from '../Tavvi.jsx';
+import { PlanPanel } from '../Plan.jsx';
+import { overPlan } from '../plan.js';
 import { useFeature } from '../features.js';
 
 export function useSyncStatus() {
@@ -26,7 +28,7 @@ const ago = (iso) => {
 
 /** Add, rename or remove one vehicle. `vehicle` is undefined when adding. */
 function VehicleForm({ vehicle, onDone }) {
-  const { liveVehicles, liveTrips, liveFuel } = useStore();
+  const { liveVehicles, liveTrips, liveFuel, meta } = useStore();
   const toast = useToast();
   const [name, setName] = useState(vehicle?.name || '');
   const [error, setError] = useState(null);
@@ -38,6 +40,8 @@ function VehicleForm({ vehicle, onDone }) {
     if (liveVehicles.some((v) => v.id !== vehicle?.id && v.name.toLowerCase() === clean.toLowerCase())) {
       return setError('You already have a vehicle with that name');
     }
+    const full = !vehicle && overPlan(meta.plan, 'vehicles', liveVehicles.length);
+    if (full) return setError(full);
     await store.save('vehicles', { id: vehicle?.id || uuid(), name: clean, deleted: false });
     syncSoon();
     toast(vehicle ? 'Vehicle saved' : `Added ${clean}`);
@@ -84,7 +88,7 @@ function VehiclesPanel() {
           {liveVehicles.map((v) => (
             <button type="button" key={v.id} onClick={() => setEditing(v)}>
               <span>{v.name}</span>
-              <span className="muted">{v.dirty ? 'Not synced' : 'Edit'}</span>
+              <span className="muted">{v.rejected === 'plan' ? 'Only on this device: over your plan' : v.dirty ? 'Not synced' : 'Edit'}</span>
             </button>
           ))}
         </nav>
@@ -186,6 +190,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
       </section>
 
       <VehiclesPanel />
+      <PlanPanel />
       <TavviPanel />
 
       {user.hasPassword !== false && <section className="panel">

@@ -1,6 +1,6 @@
 # Mileage Tracker
 
-[![Version](https://img.shields.io/badge/version-1.2.18-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.2.19-blue)](CHANGELOG.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A self-hosted, mobile-first app for logging business mileage and producing monthly claim PDFs.
 
@@ -165,11 +165,11 @@ The app has a built-in connector (an MCP server) so that Claude can help look af
 
 **Connecting.** In the app go to Settings → Claude connector and copy the address shown (your site's address followed by `/mcp`). In Claude, add a custom connector with that address. Claude opens a Mileage Tracker sign-in page; sign in as an administrator (with your two-step code if you use one) and it's connected. There is no token to create or paste. The site must be on HTTPS, and `APP_URL` should be set to its public address (or `TRUST_PROXY=true` behind a proxy) so the addresses the connector gives out are right.
 
-**What Claude can see.** The app's status (with the same "Needs attention" list as the Status page, and the update state: what's running and available, what the updater is doing, whether automatic updates are held, and which kept versions can be gone back to), the error log, the activity log, backups, scheduled jobs, the release checklist and the list of users. It never sees anyone's journeys, fuel or receipts.
+**What Claude can see.** The app's status (with the same "Needs attention" list as the Status page, and the update state: what's running and available, what the updater is doing, whether automatic updates are held, and which kept versions can be gone back to), the error log, the activity log, backups, scheduled jobs, the automatic checks and the list of users. It never sees anyone's journeys, fuel or receipts.
 
 **Errors.** The app keeps an error log: failures on the server, in background jobs (scheduled backups, email) and crashes in the app on people's phones. Repeats are counted on one entry and entries are kept for 90 days. Admins read and resolve them in the Network Manager (Health → Errors).
 
-**Release checklist.** Claude can read the "Try it" lines for each release and record its own Pass or Fail with a note (`save_check`, which needs "Let Claude suggest and request changes"). That is shown next to your own mark in the Network Manager's Checklist and never replaces it.
+**Automatic checks.** Claude can read each feature's last result (`checks`), run them all now (`run_checks`, which needs "Let Claude suggest and request changes"), and try something else on the live app once (`probe`).
 
 **Changes need your approval.** With "Let Claude suggest and request changes" switched on, Claude can ask for the newest version to be installed (`request_update`), to go back to a kept version (`request_rollback`), for a backup to be run, the number of backups to keep to be changed, an account to be blocked from or allowed to sign in, or an error to be marked resolved. A request does nothing by itself: it waits in the Network Manager (To-do & approvals) with what will happen and why, until an administrator approves or refuses it. Everything is recorded in the activity log.
 
@@ -215,9 +215,9 @@ The sign-up and contact forms are protected by the Knowledge Bank's ALTCHA once 
 
 ## Admin tasks
 
-Settings → Administration has, besides Users, Backups and the Claude connector, the screens below. The work every Lifespan app shares is in the [Network Manager](https://ai.lifespansoftware.com/network/), which reaches this app through `/api/hub` once the app key is set and the app's address is saved in Network Manager → Apps: messages and problem reports, announcements, to-do and approvals, errors, the activity log, updates, the release checklist and switches. Settings → **Network Manager** links to each. The screenshots people send with a problem report can be downloaded there too.
+Settings → Administration has, besides Users, Backups and the Claude connector, the screens below. The work every Lifespan app shares is in the [Network Manager](https://ai.lifespansoftware.com/network/), which reaches this app through `/api/hub` once the app key is set and the app's address is saved in Network Manager → Apps: messages and problem reports, announcements, to-do and approvals, errors, the activity log, updates, the automatic checks and switches. Settings → **Network Manager** links to each. The screenshots people send with a problem report can be downloaded there too.
 
-- **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and the release checklist. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
+- **Status.** Starts with what needs attention: unresolved errors, a failed or overdue backup, a failed job, a nearly full disk, changes from Claude waiting for approval, and features that have stopped working. Each links to the screen that deals with it. Then the version, uptime, database, disk and how much the app is used. The number next to Status on Settings counts the problems, not the to-dos.
 - **Scheduled jobs.** The daily backup (at `BACKUP_TIME`) and the daily tidy-ups of unused receipt photos and expired sign-in records, with the next run, the last result, earlier runs and Run now. The tidy-ups also run when the server starts.
 - **Site settings.** The site address, email (with Send test email and "Send alerts to"), where and when backups go, the S3 settings (with Test S3), and an SMB share (with Test SMB). A value saved here replaces the environment variable of the same name straight away, with no restart; Clear puts the environment's value back. Passwords and keys are stored encrypted (AES-256-GCM, with a key from `SETTINGS_KEY`, else `JWT_SECRET`) and never shown again. If that key changes, saved secrets can't be read: the Status page says so and they need entering again. Site settings are kept as they are when a backup is restored.
 - **Maintenance mode** (Network Manager → Switches). Only admins can sign in and use the server; everyone else sees your message on the sign-in screen and in the app's sync bar. The app keeps working on their devices and syncs when you turn it off. `/api/health` still answers, with `"maintenance": true`. Admins see a reminder bar while it's on.
@@ -225,7 +225,7 @@ Settings → Administration has, besides Users, Backups and the Claude connector
 - **Alerts.** A bell on Settings shows new and returning errors, a nearly full disk, an overdue backup, saved keys that can't be read and updates. Anything more than news is also emailed to the addresses under "Send alerts to" on Site settings. The same alert isn't repeated while it's unread and less than a day old; an hourly health check (on Scheduled jobs) looks for the disk, backup and key problems.
 - **Feature flags** (Network Manager → Switches). Switch off, for everyone, reading receipts with the camera, importing journeys, the report archive, "Forgot your password?" and invites, and back on. Nothing is deleted; the server refuses the report archive, password reset and invites while they're off.
 - **Updates** (on the Status page). On a Proxmox container made by `scripts/proxmox/mileage-lxc-from-dokploy.sh`, the updater (`scripts/proxmox/mileage-update.sh`) checks GitHub every six hours. Automatic updates are on by default and wait for a safe moment: inside a quiet time (03:30 to 05:30 unless changed with Change in the Updates panel, where they can also be set to only tell you, or not to check), with nothing running (a backup or scheduled job), nobody having changed anything for 15 minutes, maintenance mode off, the last backup having worked, 2 GB free on the disk (Docker's build leftovers are cleared after each update, and first when it's short), and GitHub's checks (CI) passed on the new commit (failed checks that are run again count once they pass). Until the window closes it tries again every two minutes, and the Status page shows what it is waiting for. The app tells the updater what it's doing by writing `ready.txt` to the shared folder every minute; `mileage-update safe` on the container says whether now is a safe moment. The Status page shows the running and newest versions and how the last update went; Check now, Update now with its progress, and going back are in the Network Manager (Health → Updates). Each update backs up the database first and goes back to the previous version by itself if the new one doesn't start. The last few versions installed are kept on the container (as Docker images), and can be gone back to there: that changes the app only, after a database backup, and the data stays as it is. Going back holds automatic updates until you press **Resume** there (installing a version by hand, or switching forward to the newest, also ends the hold); Needs attention shows the hold meanwhile. A kept version that can't read the database as it is now (a newer version changed it) can't be gone back to. On the container, `mileage-update versions` lists them, `mileage-update goback <tag>` goes to one and `mileage-update resume` resumes automatic updates. A private repository is read with a read-only deploy key (`mileage-update deploy-key` on the container), or a token. Without the updater (Dokploy, Docker Compose, or Node on its own) the app can't update itself, so the Updates panel shows the running version and the newest on GitHub (the app checks every six hours itself; a private repository can't be checked this way), says which way it's installed, and gives the steps for that: press Deploy in Dokploy, or `git pull` then `docker compose up -d --build`, or the Node build and restart. The bell and Needs attention say when a new version is out. The compose files set `INSTALL_KIND` (`docker` or `dokploy`); for a Dokploy Dockerfile app set `INSTALL_KIND=dokploy` yourself. Without it, a Docker container counts as Docker Compose and anything else as Node.
-- **Release checklist** (Network Manager → Checklist). The `### Try it` lines under each version in `CHANGELOG.md`, to mark Pass or Fail with a note after an update.
+- **Checks** (Network Manager → Checks). Every night and a minute after an update, the app tries each of its features as a made-up person, who is deleted again, and lists which work. There is nothing to tick off.
 
 Everyone can open **What's new** from the version number at the bottom of Settings: the changelog of the version that is running.
 
@@ -290,8 +290,9 @@ server/            Node API (built-in http, scrypt passwords, signed tokens; use
   src/mail.js      SMTP for password reset emails
   src/backup.js    pg_dump / pg_restore, local + S3
   src/jobs.js      Scheduled jobs: the daily backup and tidy-ups, with a record of each run
-  src/admin.js     Status and Needs attention, error log, jobs, release checklist, changelog endpoints
-  src/changelog.js Reads CHANGELOG.md for What's new and the release checklist
+  src/admin.js     Status and Needs attention, error log, jobs, changelog endpoints
+  src/feature-checks.js The app's own checks of its features
+  src/changelog.js Reads CHANGELOG.md for What's new
   src/tavvi.js     Sign in with Tavvi.app Account, change events, your other apps
   src/tavviapi.js  The one key and address for the Tavvi.app network
   src/hub.js       /api/hub, which the Network Manager calls
@@ -354,7 +355,7 @@ There is intentionally no sign-up endpoint.
 
 ## Troubleshooting
 
-- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.18","database":1}`. Useful when reporting an issue.
+- **Which version am I running?** It's shown at the bottom of Settings in the app, and `GET /api/health` returns `{"ok":true,"version":"1.2.19","database":1}`. Useful when reporting an issue.
 - **Can't sign in / don't know the admin password:** see [Admin tasks](#admin-tasks) above to reset it from the command line.
 - **Site won't load after `docker compose up`:** check `docker compose logs app` and `docker compose logs db`. The app waits for Postgres to report healthy before starting.
 - **Phone won't install the app or work offline:** this needs HTTPS — see [HTTPS (needed on phones)](#https-needed-on-phones). Plain HTTP only works for browser testing.

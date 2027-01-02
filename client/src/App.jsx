@@ -37,7 +37,7 @@ const TABS = [
 ];
 const SUBPAGES = {
   users: 'more', backups: 'more', activity: 'more', connector: 'more', 'report-archive': 'more', 'company-dates': 'more',
-  status: 'more', errors: 'more', jobs: 'more', checklist: 'more', changelog: 'more', 'site-settings': 'more',
+  status: 'more', errors: 'more', jobs: 'more', checklist: 'more', checks: 'more', changelog: 'more', 'site-settings': 'more',
   alerts: 'more', features: 'more', 'network-manager': 'more',
 };
 // Pages under Settings anyone can open; the rest of SUBPAGES are for admins.
@@ -175,7 +175,7 @@ function Shell({ user, setUser, signOut }) {
         {page === 'users' && <UsersScreen me={user} back={() => go('more')} />}
         {page === 'backups' && <BackupsScreen back={() => go('more')} />}
         {page === 'network-manager' && <NetworkManagerScreen back={() => go('more')} />}
-        {['activity', 'errors', 'checklist', 'features'].includes(page) && <NetworkManagerScreen key={page} only={page} back={() => go('more')} />}
+        {['activity', 'errors', 'checks', 'checklist', 'features'].includes(page) && <NetworkManagerScreen key={page} only={page === 'checklist' ? 'checks' : page} back={() => go('more')} />}
         {page === 'connector' && <ConnectorScreen back={() => go('more')} />}
         {page === 'status' && <StatusScreen back={() => go('more')} />}
         {page === 'jobs' && <JobsScreen back={() => go('more')} />}

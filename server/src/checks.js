@@ -1,12 +1,8 @@
-// Claude's automatic checks for the release checklist (the connector's probe, save_check with steps, and run_checks).
-// A check is a short list of read-only steps against the live app:
+// The connector's probe: Claude tries something on the live app once. The app's own checks are in feature-checks.js.
+// A probe is a short list of read-only steps against the live app:
 //   { path, method?, status?, contains?, absent?, headers? }   a GET or HEAD to the app itself, not signed in
 //   { tool, args?, contains?, absent? }                        one of the connector's read-only tools
-// covers 'all' says the steps test everything the line says; 'part' comes with byHand, what a person still has to try.
-import { query } from './db.js';
 import { HttpError } from './http.js';
-import { checklistLines } from './changelog.js';
-import { markLine } from './admin.js';
 
 const MAX_STEPS = 20;
 const bad = (m) => new HttpError(400, m);
@@ -64,37 +60,4 @@ export async function probe(steps, runTool) {
   const results = [];
   for (const s of steps) results.push(await runStep(s, runTool));
   return { ok: results.every((r) => r.ok), results };
-}
-
-/** Keeps the steps for one line, runs them, and records the result as Claude's mark. */
-export async function saveCheck({ version, line, covers, byHand, steps }, by, runTool) {
-  const v = checklistLines().find((x) => x.version === String(version));
-  const found = Number.isInteger(line) ? v?.lines[line - 1] : null;
-  if (!found) throw new HttpError(404, `There is no line ${line} in the "Try it" list for ${version}`);
-  if (covers === 'part' && !byHand) throw bad('by_hand: with covers "part", say what a person still has to try');
-  await query(
-    `INSERT INTO checklist_checks (version, line_key, covers, by_hand, steps, saved_by) VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (version, line_key) DO UPDATE SET covers=EXCLUDED.covers, by_hand=EXCLUDED.by_hand, steps=EXCLUDED.steps, saved_by=EXCLUDED.saved_by, saved_at=now()`,
-    [v.version, found.key, covers, byHand, JSON.stringify(steps), by]);
-  return runSaved({ version: v.version, line_key: found.key, covers, by_hand: byHand, steps }, line, by, runTool);
-}
-
-async function runSaved(c, line, by, runTool) {
-  const r = await probe(c.steps, runTool);
-  const scope = c.covers === 'all' ? 'covers the whole line' : `covers part of it; by hand: ${c.by_hand}`;
-  const note = `Automatic check, ${scope}. ${r.results.map((x) => `${x.ok ? 'OK' : 'FAILED'} ${x.step}: ${x.saw}`).join('. ')}`;
-  await markLine({ version: c.version, line: c.line_key, result: r.ok ? 'pass' : 'fail', note, checker: 'claude', by });
-  return { version: c.version, line, covers: c.covers, byHand: c.by_hand || null, ...r };
-}
-
-/** Runs every saved check again (or one version's). A line reworded since has no check to run. */
-export async function runChecks(version, by, runTool) {
-  const { rows } = await query('SELECT * FROM checklist_checks WHERE ($1::text IS NULL OR version=$1) ORDER BY version, saved_at', [version || null]);
-  const versions = checklistLines();
-  const checks = [];
-  for (const c of rows) {
-    const at = versions.find((v) => v.version === c.version)?.lines.findIndex((l) => l.key === c.line_key) ?? -1;
-    if (at >= 0) checks.push(await runSaved(c, at + 1, by, runTool));
-  }
-  return { ran: checks.length, failed: checks.filter((c) => !c.ok).length, skippedReworded: rows.length - checks.length, checks };
 }

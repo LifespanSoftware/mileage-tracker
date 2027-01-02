@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.19] - 2027-01-02
+
+### Added
+
+- **Mileage Tracker checks its own features.** Every night, and a minute after an update, it signs in as a made-up person, saves
+  a journey, a rate, a vehicle and a fuel receipt, and makes sure they arrive, stay private and can be downloaded. The made-up
+  person is deleted again and nobody's data is touched. The results are in Network Manager → Checks, and Status says when a
+  feature has stopped working.
+
+### Removed
+
+- The release checklist, with its lines to mark Pass or Fail. There is nothing to tick off any more.
+
 ## [1.2.18] - 2026-12-26
 
 ### Added

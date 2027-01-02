@@ -410,7 +410,7 @@ export async function deleteBackupFile(b) {
 }
 
 // Site settings and signed-in devices are about this server too: a restore mustn't change where backups go or sign people out.
-const KEPT_TABLES = ['job_runs', 'checklist_marks', 'site_settings', 'sessions', 'alerts'];
+const KEPT_TABLES = ['job_runs', 'site_settings', 'sessions', 'alerts'];
 
 /** Replace the database contents with a backup, then tell devices to re-download. */
 export async function restoreBackup(b) {
@@ -422,7 +422,7 @@ export async function restoreBackup(b) {
   const { rows: activity } = await query('SELECT * FROM audit_log ORDER BY id');
   // And how many backups to keep: restoring old data shouldn't quietly change what gets deleted.
   const keep = await getKeep();
-  // Likewise the record of background jobs and the release checklist, which are about this server, not the data.
+  // Likewise the record of background jobs, which is about this server, not the data.
   const kept = {};
   for (const t of KEPT_TABLES) kept[t] = (await query(`SELECT coalesce(json_agg(x), '[]') AS rows FROM ${t} x`)).rows[0].rows;
   try {

@@ -343,7 +343,7 @@ main#main { max-width: 640px; margin: 0 auto; }
 .search-result { font-size: 0.82rem; white-space: nowrap; }
 @media (hover: none) { .search-key { display: none; } }
 
-/* ── Administration: status, errors, jobs, checklist, changelog ───────── */
+/* ── Administration: status, errors, jobs, changelog ───────── */
 .panel-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .panel-title-row .panel-title { margin-bottom: 0; }
 .count-badge { display: inline-block; min-width: 22px; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--red); color: #fff; font-size: 0.78rem; font-weight: 700; text-align: center; vertical-align: 1px; }
@@ -367,7 +367,6 @@ details.panel > summary { margin-top: 0; color: var(--ink); font-weight: 400; }
 .errors { list-style: none; padding: 0; display: grid; gap: 12px; }
 .errors > li { background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px; }
 .stack { margin-top: 8px; padding: 10px; border-radius: 8px; background: var(--paper); font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
-.checklist { list-style: none; padding: 0; display: grid; gap: 14px; margin-top: 12px; }
 .changelog h3 { font-size: 0.95rem; margin: 14px 0 6px; }
 .changelog ul { padding-left: 20px; display: grid; gap: 6px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; padding: 1px 4px; border-radius: 4px; background: var(--blue-soft); }

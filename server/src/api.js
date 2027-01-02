@@ -10,7 +10,7 @@ import { verifyRegistration, verifyAssertion, newChallenge, PasskeyError } from 
 import { mailConfigured, appUrl, sendBranded } from './mail.js';
 import { maintenanceOn, maintenanceMessage, feature, features, currency, signupMode, selfSignupOpen, signInMode } from './settings.js';
 import { audit } from './audit.js';
-import { findUser, isLastAdmin, deleteUser } from './people.js';
+import { CHECK_PERSON, findUser, isLastAdmin, deleteUser } from './people.js';
 import { logError } from './errors.js';
 import { count } from './usage.js';
 import { readReceipt, receiptAiReady } from './ai.js';
@@ -801,8 +801,7 @@ api.post('/api/sync', async (req) => {
       vehicles: vehicles.rows.map(vehicleOut),
     };
   });
-  count('journeys_added', added.trips);
-  count('fuel_added', added.fuel);
+  if (!me.username.startsWith(CHECK_PERSON)) { count('journeys_added', added.trips); count('fuel_added', added.fuel); }
   return { ...out, rejected, plan };
 });
 

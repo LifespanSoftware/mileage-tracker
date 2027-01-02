@@ -5,6 +5,9 @@ import { HttpError } from './http.js';
 import { audit } from './audit.js';
 import { deleteReportObject } from './backup.js';
 
+/** The made-up people the automatic checks use (feature-checks.js): there for a second or two, then deleted. */
+export const CHECK_PERSON = 'automatic-check-';
+
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function findUser(id) {

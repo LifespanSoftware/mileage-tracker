@@ -215,7 +215,7 @@ export function MoreScreen({ user, onUser, onSignOut, go }) {
               <span>Status {attention > 0 && <span className="count-badge" aria-label={`${attention} need attention`}>{attention}</span>}</span>
               <span className="muted">{attention > 0 ? `${attention} ${attention === 1 ? 'thing needs' : 'things need'} attention` : attention === 0 ? 'Nothing needs attention' : 'What needs attention, version, disk and database'}</span>
             </button>
-            <button type="button" onClick={() => go('network-manager')}><span>Network Manager</span><span className="muted">Approvals, messages, errors, activity, updates, checklist and switches</span></button>
+            <button type="button" onClick={() => go('network-manager')}><span>Network Manager</span><span className="muted">Approvals, messages, errors, activity, updates, checks and switches</span></button>
             <button type="button" onClick={() => go('site-settings')}><span>Site settings</span><span className="muted">Site address, email and backup storage</span></button>
             <button type="button" onClick={() => go('jobs')}><span>Scheduled jobs</span><span className="muted">The daily backup and tidy-ups, with Run now</span></button>
             <button type="button" onClick={() => go('users')}><span>Users</span><span className="muted">Add people, reset passwords</span></button>

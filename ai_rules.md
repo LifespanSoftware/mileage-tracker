@@ -16,10 +16,12 @@ Project-specific rules for AI agents (Claude, Codex, etc.) working on this repo.
   badge and the `/api/health` example in `README.md`, and a new dated entry
   in `CHANGELOG.md` (moving what was under `[Unreleased]` into it).
 
-## Changelog "Try it" lines
+## Every feature has an automatic check
 
-- End each dated `CHANGELOG.md` entry with a `### Try it` list: short steps a
-  person can follow in the app to check that day's changes. They become the
-  release checklist (Network Manager → Checklist), and the Status page shows
-  them until they're marked. Lines are matched by their text, so rewording a
-  line in an entry that's already released clears its marks.
+- A new feature ships with a check that proves it works, in the same pull request. Nobody ticks anything off, so a feature
+  with no check is one nobody will notice breaking.
+  - What the server does: add it to `CHECKS` in `server/src/feature-checks.js`. The live app runs these every night and after an
+    update, and `server/test/feature-checks.test.mjs` runs them on every change.
+  - What happens on the phone (PDFs, the receipt scanner, screens): `e2e/app.test.mjs`.
+- When a change makes a check out of date, put the check right in the same pull request. Never delete or loosen one to get green.
+- Don't write `### Try it` lists in `CHANGELOG.md`. The older ones stay as they are.

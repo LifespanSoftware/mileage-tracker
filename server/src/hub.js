@@ -9,7 +9,7 @@ import { changesSince, outboxState, queueEvent } from './outbox.js';
 import { audit } from './audit.js';
 import { netdb } from './networkdb.js';
 import { statsFor } from './usage.js';
-import { VERSION, statusReport, checklist, markLine, featureList, setFeature } from './admin.js';
+import { VERSION, statusReport, featureList, setFeature } from './admin.js';
 import { listJobs, findJob, runJob } from './jobs.js';
 import { decideChange, changeOut } from './changes.js';
 import { updateStatus, requestUpdate } from './updates.js';
@@ -22,9 +22,10 @@ import {
 import { TODO_STATUSES, PRIORITIES, addTodo, changeTodo, listTodo } from './ideas.js';
 import { approveUser, rejectUser, waitingUser } from './signup.js';
 import { plans } from './plans.js';
+import { featureChecks } from './feature-checks.js';
 import { findUser, isLastAdmin, setBlocked, deleteUser } from './people.js';
 
-export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'people', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checklist', 'stats', 'legal', 'switches', 'plans', 'data'];
+export const GROUPS = ['status', 'changes', 'messages', 'todo', 'approvals', 'people', 'errors', 'audit', 'jobs', 'backups', 'updates', 'checks', 'stats', 'legal', 'switches', 'plans', 'data'];
 export const ROLES = ['admin', 'user'];
 const HUB_VERSION = '1';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -247,23 +248,6 @@ async function updateAction({ body, actor, ip }, action) {
   return { ok: true, ...out };
 }
 
-async function checklistOut({ q }) {
-  const day = q.get('day');
-  const all = await checklist();
-  const pick = day ? all.filter((v) => v.date === day) : all.filter((v) => v.version === VERSION);
-  return {
-    day: day || null, next: null,
-    items: pick.flatMap((v) => v.lines.map((l, i) => ({ id: l.key, line: l.key, number: i + 1, version: v.version, date: v.date, day: v.date, text: l.text, mark: l.person, automatic: l.claude }))),
-  };
-}
-async function mark({ id, body, actor, ip }) {
-  const v = (await checklist()).find((x) => x.lines.some((l) => l.key === id));
-  if (!v) throw missing('checklist line');
-  const out = await markLine({ version: v.version, line: id, result: body.result ?? null, note: body.note, checker: 'person', by: actor.username });
-  await audit(actor, 'checklist.mark', { target: `${out.version}: ${out.text.slice(0, 150)}`, detail: { result: out.result }, ip });
-  return { ok: true, line: out };
-}
-
 const maintenance = () => ({ on: maintenanceOn(), message: maintenanceMessage() });
 async function setMaintenance({ body, actor, ip }) {
   if (typeof body.on !== 'boolean') throw bad('on must be true or false');
@@ -307,7 +291,7 @@ const READS = {
   'GET jobs': async () => ({ items: (await listJobs()).map(jobOut), next: null }),
   'GET backups': backups,
   'GET updates': updates,
-  'GET checklist': checklistOut,
+  'GET checks': async () => ({ items: await featureChecks(), next: null }),
   'GET stats': stats,
   'GET maintenance': maintenance,
   'GET flags': async () => ({ items: featureList().map(flagOut), next: null }),
@@ -355,7 +339,6 @@ const ACTIONS = {
   'POST updates/install': (c) => updateAction(c, 'install'),
   'POST updates/go-back': (c) => updateAction(c, 'goback'),
   'POST updates/resume': (c) => updateAction(c, 'resume'),
-  'POST checklist/:id/mark': mark,
   'PUT legal': async ({ body, actor, ip }) => {
     const saved = await saveLegal(body.documents);
     await audit(actor, 'hub.legal', { target: body.documents.map((d) => `${d.kind} ${d.version}`).join(', '), ip });

@@ -18,6 +18,7 @@ import { appKey } from './tavviapi.js';
 import { tidyUsage } from './usage.js';
 import { tidyVisitors } from './visitors.js';
 import { uploadPictures } from './pictures.js';
+import { runFeatureChecks } from './feature-checks.js';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -190,6 +191,30 @@ JOBS.push({
   run: () => uploadPictures(),
 });
 
+// The checks run every night, and a minute after the app starts (that's when a new version arrives).
+const CHECKS_HOUR = 4;
+const afterStart = () => Number(process.env.CHECKS_AFTER_START_SECONDS || 60) * 1000;
+JOBS.push({
+  id: 'feature-checks',
+  name: 'Check the features',
+  describe: 'Every night and after an update, tries each feature as a made-up person who is deleted again, and says which have stopped working. The results are in the Network Manager under Checks.',
+  schedule: () => `daily at 0${CHECKS_HOUR}:00`,
+  atStart: false,
+  nextAfter: (now) => {
+    if (!checksPlanned) { checksPlanned = true; return new Date(now.getTime() + afterStart()); }
+    const at = new Date(now);
+    at.setHours(CHECKS_HOUR, 0, 0, 0);
+    if (at <= now) at.setDate(at.getDate() + 1);
+    return at;
+  },
+  async run() {
+    const all = await runFeatureChecks();
+    const failed = all.filter((c) => !c.ok);
+    return `${all.length - failed.length} of ${all.length} features work${failed.length ? `. Not working: ${failed.map((c) => `${c.id} (${c.message})`).join('; ')}` : ''}`;
+  },
+});
+let checksPlanned = false;
+
 const running = new Set();
 /** The names of the jobs running now. */
 export const runningJobs = () => JOBS.filter((j) => running.has(j.id) && !j.quiet).map((j) => j.name);
@@ -257,7 +282,7 @@ export async function startJobs() {
   warnAboutBackupTime();
   started = true;
   for (const job of JOBS) {
-    if (job.id !== 'backup' && !job.quiet) runJob(job, 'start').catch(() => {});
+    if (job.id !== 'backup' && !job.quiet && job.atStart !== false) runJob(job, 'start').catch(() => {});
     plan(job);
   }
   console.log(`Scheduled backups: ${backupSchedule()} (${process.env.TZ || 'server time'})`);

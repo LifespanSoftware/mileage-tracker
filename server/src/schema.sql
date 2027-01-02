@@ -279,6 +279,15 @@ CREATE TABLE IF NOT EXISTS job_runs (
 );
 CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job, id DESC);
 
+-- The automatic checks of the app's features (feature-checks.js), each with its last result.
+CREATE TABLE IF NOT EXISTS feature_checks (
+  id      TEXT PRIMARY KEY,
+  ok      BOOLEAN NOT NULL,
+  message TEXT NOT NULL DEFAULT '',          -- what went wrong; no personal details
+  at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- No longer used: what people marked on the release checklist before the automatic checks took its place (1.2.19).
 -- The release checklist: each "### Try it" line in CHANGELOG.md, marked Pass or Fail by a person
 -- in the app, and separately by Claude through the connector. Lines are matched by a hash of their text.
 CREATE TABLE IF NOT EXISTS checklist_marks (
@@ -402,7 +411,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS welcomed_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_prefs JSONB NOT NULL DEFAULT '{}'::jsonb;   -- { reminder: true } for the monthly claim reminder
 ALTER TABLE users ADD COLUMN IF NOT EXISTS reminded_month TEXT;                               -- 'YYYY-MM' of the last reminder sent
 
--- Claude's automatic checks for release checklist lines (the connector's save_check with steps, run again by run_checks).
+-- No longer used (1.2.19). Claude's automatic checks for release checklist lines (the connector's save_check with steps, run again by run_checks).
 CREATE TABLE IF NOT EXISTS checklist_checks (
   version   TEXT NOT NULL,
   line_key  TEXT NOT NULL,

@@ -140,13 +140,9 @@ ok(r.j.newest === '9.9.9' && r.j.available && r.j.kept_versions.some((v) => v.ve
 ok((await bank.hub('POST', '/updates/go-back', { version: '5.5.5' })).s === 400, "a version that isn't kept can't be gone back to");
 ok((await bank.hub('POST', '/updates/install', {})).j.requested === 'install', 'an update can be asked for');
 
-// ── Checklist, statistics, legal, switches ──
-r = await bank.hub('GET', '/checklist');
-const line = r.j.items[0];
-if (line) {
-  ok((await bank.hub('POST', `/checklist/${line.id}/mark`, { result: 'pass' })).j.line.result === 'pass' && (await bank.hub('GET', '/checklist')).j.items[0].mark.result === 'pass', 'a checklist line can be marked');
-  ok((await event('checklist.marked')).length === 1, 'and the mark is an event');
-}
+// ── Checks, statistics, legal, switches ──
+r = await bank.hub('GET', '/checks');
+ok(r.s === 200 && r.j.items.length > 5 && r.j.items.every((c) => c.id && c.name && c.ok === null), 'the checks are listed before they have run');
 const trip = { id: '11111111-1111-4111-8111-111111111111', tripDate: '2026-12-01', description: 'Cardiff', miles: 12, updatedAt: new Date().toISOString() };
 await call('POST', '/api/sync', { trips: [trip] }, erin);
 await call('POST', '/api/sync', { trips: [{ ...trip, miles: 13, updatedAt: new Date(Date.now() + 1000).toISOString() }] }, erin);

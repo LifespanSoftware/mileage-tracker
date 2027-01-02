@@ -1,5 +1,5 @@
 // Administration: the status page and its "Needs attention" list, the error log, scheduled jobs,
-// the release checklist, and the changelog (which every signed-in person can read).
+// and the changelog (which every signed-in person can read).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -17,11 +17,12 @@ import {
   FEATURES, feature, FIELDS, describeSettings, setting, saveSettings, keySource, unreadableSecrets, maintenanceOn, maintenanceMessage,
 } from './settings.js';
 import { JOBS, findJob, listJobs, runJob } from './jobs.js';
-import { changelog, checklistLines, lineKey } from './changelog.js';
+import { changelog } from './changelog.js';
+import { featureChecks } from './feature-checks.js';
 import { alertOut, unreadAlerts } from './alerts.js';
 import { updateStatus } from './updates.js';
 import { netdb } from './networkdb.js';
-import { queueEvent, outboxState } from './outbox.js';
+import { outboxState } from './outbox.js';
 import { appKey } from './tavviapi.js';
 import { test as kbTest, configured as kbConfigured, lastTest as kbLast } from './knowledgebank.js';
 
@@ -39,20 +40,6 @@ async function diskSpace() {
     const s = await fsp.statfs(dir);
     return { path: dir, freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
   } catch { return null; }
-}
-
-/** The release checklist with each line's marks: [{ version, date, lines: [{ key, text, person, claude }] }]. */
-export async function checklist() {
-  const versions = checklistLines();
-  const { rows } = await query('SELECT * FROM checklist_marks');
-  const mark = (r) => (r ? { result: r.result, note: r.note, by: r.marked_by, at: r.marked_at } : null);
-  return versions.map((v) => ({
-    ...v,
-    lines: v.lines.map((l) => {
-      const mine = rows.filter((r) => r.version === v.version && r.line_key === l.key);
-      return { ...l, person: mark(mine.find((r) => r.checker === 'person')), claude: mark(mine.find((r) => r.checker === 'claude')) };
-    }),
-  }));
 }
 
 /**
@@ -100,13 +87,8 @@ export async function needsAttention() {
     (SELECT count(*)::int FROM suggestions WHERE status='new') AS suggestions`);
   if (c.requests) add('warn', `${plural(c.requests, 'change')} from Claude waiting for approval`, 'Approve or reject them.', 'connector');
 
-  const current = (await checklist()).find((v) => v.version === VERSION);
-  if (current) {
-    const failed = current.lines.filter((l) => l.person?.result === 'fail').length;
-    const unchecked = current.lines.filter((l) => !l.person).length;
-    if (failed) add('warn', `${plural(failed, 'check')} failed for version ${VERSION}`, 'See the release checklist.', 'checklist');
-    if (unchecked) add('info', `${plural(unchecked, 'thing')} to try in version ${VERSION}`, 'Mark each one Pass or Fail on the release checklist.', 'checklist');
-  }
+  const broken = (await featureChecks()).filter((f) => f.ok === false);
+  if (broken.length) add('error', `${plural(broken.length, 'feature')} stopped working`, broken.map((f) => `${f.name}: ${f.message}`).join('. '), 'checks');
   if (c.suggestions) add('info', `${plural(c.suggestions, 'suggestion')} from Claude`, 'Read them, then add them to the roadmap or dismiss them.', 'connector');
 
   const u = await updateStatus();
@@ -328,39 +310,15 @@ api.post('/api/admin/jobs/:id/run', async (req) => {
   return { run };
 });
 
-// ───────────────────────── Release checklist ─────────────────────────
-
-/** Record Pass or Fail for a line, by a person ('person') or Claude ('claude'). result null clears it. */
-export async function markLine({ version, line, result, note = '', checker, by }) {
-  const v = checklistLines().find((x) => x.version === String(version));
-  if (!v) throw new HttpError(404, `Version ${version} has no "Try it" lines`);
-  let found;
-  if (Number.isInteger(line)) found = v.lines[line - 1];
-  else found = v.lines.find((l) => l.key === line || l.text === String(line ?? '').trim());
-  if (!found) throw new HttpError(404, `That line isn't in the "Try it" list for ${version}`);
-  if (result === null) {
-    await query('DELETE FROM checklist_marks WHERE version=$1 AND line_key=$2 AND checker=$3', [v.version, found.key, checker]);
-    if (checker === 'person') await queueEvent('checklist.marked', { line: found.key, version: v.version, text: found.text, result: null, by });
-    return { version: v.version, key: found.key, text: found.text, result: null };
-  }
-  if (!['pass', 'fail'].includes(result)) throw new HttpError(400, 'result must be pass or fail');
-  await query(
-    `INSERT INTO checklist_marks (version, line_key, checker, line, result, note, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (version, line_key, checker) DO UPDATE SET result=EXCLUDED.result, note=EXCLUDED.note, marked_by=EXCLUDED.marked_by, marked_at=now(), line=EXCLUDED.line`,
-    [v.version, found.key, checker, found.text, result, String(note ?? '').trim().slice(0, 1000), by]);
-  if (checker === 'person') await queueEvent('checklist.marked', { line: found.key, version: v.version, text: found.text, result, by });
-  return { version: v.version, key: found.key, text: found.text, result };
-}
-
 // ───────────────────────── Changelog (everyone) ─────────────────────────
 
 api.get('/api/changelog', async (req) => {
   await authenticate(req);
-  // "Try it" lines are the admins' checklist, not news.
+  // Versions up to 1.2.18 have a "Try it" list, for the checklist there was then: not news.
   return {
     current: VERSION,
     versions: changelog().map((v) => ({ ...v, sections: v.sections.filter((s) => !/^try it$/i.test(s.title)) })).filter((v) => v.sections.length),
   };
 });
 
-export { JOBS, lineKey, FIELDS };
+export { JOBS, FIELDS };

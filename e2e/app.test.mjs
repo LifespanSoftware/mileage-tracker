@@ -14,7 +14,7 @@ import { networkManager } from '../server/test/network-manager.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = process.env.BASE || 'http://localhost:3000';
-// The Network Manager does the shared admin work: errors, approvals, the checklist, switches and updates.
+// The Network Manager does the shared admin work: errors, approvals, the checks, switches and updates.
 const nm = networkManager(process.env.BASE, process.env.TAVVI_APP_KEY);
 const FIRST_PW = process.env.ADMIN_PASSWORD;
 const PW = 'my-own-secret-99';
@@ -477,14 +477,13 @@ try {
   assert.equal(cut.status, 401);
   step('Claude connector: web sign-in, errors, an approved change, disconnect');
 
-  // ── Administration: status, error log, scheduled jobs, release checklist, what's new ──
+  // ── Administration: status, error log, scheduled jobs, what's new ──
   await tablet.locator('.back').click();
   const statusLink = tablet.getByRole('button', { name: /^Status/ });
   await statusLink.getByText(/needs? attention$/).waitFor();
   await statusLink.click();
   const attention = tablet.locator('.attention');
   await attention.getByText('1 unresolved error').waitFor();
-  await attention.getByText(/to try in version \d/).waitFor();
   await attention.getByText('1 unresolved error').click();
   // The error log is in the Network Manager: the app shows the link.
   await tablet.getByRole('heading', { name: 'Errors' }).waitFor();
@@ -509,7 +508,7 @@ try {
   await tablet.locator('.back').click();
   await tablet.getByRole('link', { name: "What's new", exact: true }).click();
   await tablet.getByRole('heading', { name: /^Version \d+\.\d+\.\d+ This version$/ }).waitFor();
-  assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the checklist lines are not news');
+  assert.equal(await tablet.getByRole('heading', { name: 'Try it' }).count(), 0, 'the old Try it lines are not news');
   step('admin screens: status, scheduled jobs, the Network Manager\'s links, what\'s new');
 
   // ── Site settings: a test email, a setting saved with Ctrl+S, maintenance mode ──

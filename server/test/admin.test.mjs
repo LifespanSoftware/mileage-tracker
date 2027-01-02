@@ -1,5 +1,5 @@
 // Tests for Administration: the status page and "Needs attention", the error log, scheduled jobs,
-// the release checklist and the changelog.
+// the automatic checks and the changelog.
 // Start the server on an EMPTY database with ADMIN_USERNAME=admin and ADMIN_PASSWORD=adminpass123, then:
 //   BASE=http://localhost:3000 node server/test/admin.test.mjs
 import fs from 'node:fs';
@@ -80,20 +80,11 @@ ok(r.j.jobs.find((j) => j.id === 'receipt-tidy').recentRuns.length === 2, 'recen
 ok((await call('POST', '/api/admin/jobs/nope/run', null, admin)).s === 404, 'unknown job');
 ok((await nm.activity()).some((e) => e.action === 'job.run' && e.target === 'Database backup'), 'Run now is in the activity log');
 
-// ── Release checklist ──
-const lines = await nm.checklist();
-ok(lines.length > 0 && lines.every((l) => l.version === version && l.id && l.text && l.mark === null), 'the current version has Try it lines, none marked');
-ok((await titles()).some((t) => t === `${lines.length} thing${lines.length === 1 ? '' : 's'} to try in version ${version}`), 'unchecked lines need attention');
-const [first, second] = lines;
-r = await nm.mark(first.id, 'pass', 'Fine on my phone');
-ok(r.s === 200 && r.j.line.result === 'pass', 'mark Pass');
-await nm.mark(second.id, 'fail', 'Nothing happened');
-const marked = await nm.checklist();
-ok(marked[0].mark.result === 'pass' && marked[0].mark.note === 'Fine on my phone' && marked[0].mark.by === 'Network Manager: Owner' && marked[1].mark.result === 'fail', 'marks are stored with a note and who');
-ok((await titles()).includes(`1 check failed for version ${version}`), 'a failed check needs attention');
-ok((await nm.mark(second.id, null)).j.line.result === null, 'a mark can be cleared');
-ok((await nm.mark('nope', 'pass')).s === 404, 'unknown line');
-ok((await nm.mark(first.id, 'maybe')).s === 400, 'only pass or fail');
+// ── The automatic checks ──
+const checksNow = async () => (await call('GET', '/api/admin/jobs', null, admin)).j.jobs.find((j) => j.id === 'feature-checks');
+ok((await checksNow()).lastRun === null && (await nm.checks()).every((c) => c.ok === null), 'the checks wait until the server has been up for a while');
+r = await call('POST', '/api/admin/jobs/feature-checks/run', null, admin);
+ok(r.j.run.status === 'ok' && (await nm.checks()).every((c) => c.ok && c.at), 'and can be run now');
 
 // ── Changelog, for everyone ──
 r = await call('GET', '/api/changelog', null, erin);
@@ -101,17 +92,15 @@ ok(r.s === 200 && r.j.current === version && r.j.versions[0].version === version
 ok(!r.j.versions.some((v) => v.sections.some((s) => /try it/i.test(s.title))), 'without the Try it lines');
 ok((await call('GET', '/api/changelog')).s === 401, 'but not signed out');
 
-// ── A restore keeps job runs and checklist marks ──
+// ── A restore keeps job runs ──
 const runsBefore = (await call('GET', '/api/admin/jobs', null, admin)).j.jobs.find((j) => j.id === 'receipt-tidy').recentRuns.length;
 r = await call('POST', '/api/backups', {}, admin);
 const snap = (await call('GET', '/api/backups', null, admin)).j.backups.find((b) => b.filename === r.j.results[0].filename);
 await call('POST', '/api/admin/jobs/receipt-tidy/run', null, admin);
-await nm.mark(second.id, 'pass');
 r = await call('POST', `/api/backups/${snap.id}/restore`, { confirm: 'RESTORE' }, admin);
 ok(r.s === 200, 'restore');
 const after = (await call('GET', '/api/admin/jobs', null, admin)).j.jobs.find((j) => j.id === 'receipt-tidy').recentRuns.length;
-const marks = await nm.checklist();
-ok(after === Math.min(5, runsBefore + 1) && marks[1].mark?.result === 'pass', 'job runs and checklist marks made after the backup are still there');
+ok(after === Math.min(5, runsBefore + 1), 'job runs made after the backup are still there');
 ok((await call('POST', '/api/admin/jobs/receipt-tidy/run', null, admin)).j.run.status === 'ok', 'and new runs are recorded after it');
 
 // ── Updates without the updater (here: a Docker Compose install, and a stand-in for GitHub) ──

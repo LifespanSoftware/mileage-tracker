@@ -23,7 +23,7 @@ COPY server/package.json ./
 COPY server/vendor ./vendor
 RUN npm install --omit=dev --no-audit --no-fund
 COPY server/src ./src
-# Shown in the app (What's new) and read for the release checklist.
+# Shown in the app (What's new).
 COPY CHANGELOG.md ./CHANGELOG.md
 COPY --from=client /client/dist ./public
 ENV NODE_ENV=production PORT=3000 BACKUP_DIR=/backups TZ=Europe/London

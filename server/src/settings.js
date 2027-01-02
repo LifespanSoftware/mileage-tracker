@@ -129,6 +129,9 @@ export async function loadSettings() {
 export function setting(name) {
   return saved.has(name) ? saved.get(name) : process.env[name];
 }
+/** Whether something saved encrypted now can be read back (feature-checks.js). */
+export const encryptionWorks = () => { const s = encrypt('check'); return !s.includes('check') && decrypt(s) === 'check'; };
+
 export const unreadableSecrets = () => [...unreadable];
 
 /** What the Site settings page shows. Secrets only say whether they are set, and where. */

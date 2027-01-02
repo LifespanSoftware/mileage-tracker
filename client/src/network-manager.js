@@ -10,7 +10,7 @@ export const MANAGED = {
   errors: { hash: 'health:errors', title: 'Errors', does: 'Problems on the server and in the app, to resolve' },
   activity: { hash: 'health:audit', title: 'Activity log', does: 'Who changed what, and when' },
   updates: { hash: 'health:updates', title: 'Updates', does: 'Check for, install and go back to a version' },
-  checklist: { hash: 'checks', title: 'Release checklist', does: "Try each release's changes and mark them Pass or Fail" },
+  checks: { hash: 'checks', title: 'Checks', does: 'Which features work, tried every night and after an update' },
   features: { hash: 'switches', title: 'Switches', does: 'Maintenance mode, and parts of the app on or off' },
 };
 

@@ -171,21 +171,15 @@ ok(t.data.suggestions.length === 1 && t.data.suggestions[0].title === 'Second id
 r = await nm.hub('PATCH', `/todo/${(await nm.hub('GET', '/todo')).j.items.find((i) => i.title === 'Second idea').id}`, { status: 'dismissed' });
 ok(r.j.item.status === 'dismissed' && (await tool(access, 'list_suggestions')).data.suggestions.length === 0, 'an admin can dismiss a suggestion in the Network Manager');
 
-// ── Scheduled jobs and the release checklist ──
+// ── Scheduled jobs and the checks ──
 t = await tool(access, 'scheduled_jobs');
 ok(!t.isError && t.data.jobs.some((j) => j.id === 'backup') && t.data.jobs.find((j) => j.id === 'receipt-tidy').lastRun?.status === 'ok', 'scheduled_jobs');
 t = await tool(access, 'app_status');
-ok(Array.isArray(t.data.needsAttention) && t.data.needsAttention.some((i) => /to try in version/.test(i.title)), 'app_status includes what needs attention');
-t = await tool(access, 'checklist');
-const cv = t.data.versions[0];
-ok(!t.isError && cv.version === t.data.currentVersion && cv.lines[0].line === 1 && cv.lines[0].text && cv.lines[0].person === null, 'checklist lists the Try it lines, numbered');
-t = await tool(access, 'save_check', { version: cv.version, line: 1, result: 'pass', note: 'Read the status: it works' });
-ok(!t.isError && t.data.saved.result === 'pass', 'save_check records Claude\'s check');
-const [line1] = (await nm.hub('GET', `/checklist?day=${cv.date}`)).j.items;
-ok(line1.automatic?.result === 'pass' && line1.automatic.note.includes('status') && line1.mark === null, "shown in the Network Manager beside the person's mark, which it doesn't fill in");
-ok((await tool(access, 'save_check', { version: cv.version, line: 999, result: 'pass', note: 'x' })).isError, 'unknown line');
+ok(Array.isArray(t.data.needsAttention) && t.data.needsAttention.some((i) => i.level && i.title), 'app_status includes what needs attention');
+t = await tool(access, 'checks');
+ok(!t.isError && t.data.checks.length > 5 && t.data.checks.every((c) => c.name && c.ok === null), 'checks lists them, not run yet');
 await call('PUT', '/api/connector/settings', { allowChanges: false }, admin);
-ok((await tool(access, 'save_check', { version: cv.version, line: 1, result: 'fail', note: 'x' })).isError, 'save_check needs "Let Claude suggest and request changes"');
+ok((await tool(access, 'run_checks')).isError, 'run_checks needs "Let Claude suggest and request changes"');
 await call('PUT', '/api/connector/settings', { allowChanges: true }, admin);
 
 // ── The standard tools: error groups, the server's log, notifications, automatic checks ──
@@ -205,16 +199,10 @@ ok(t.data.ok && t.data.results.length === 2, 'probe runs steps and saves nothing
 t = await tool(access, 'probe', { steps: [{ path: '/no-such-page', status: 200 }, { path: '/api/health', absent: ['version'] }] });
 ok(!t.data.ok && t.data.results.every((x) => !x.ok), 'probe says which steps failed');
 ok((await tool(access, 'probe', { steps: [{ path: '//evil.example/' }] })).isError && (await tool(access, 'probe', { steps: [] })).isError, 'probe only reaches this app');
-t = await tool(access, 'probe', { steps: [{ tool: 'request_backup', args: { reason: 'x' } }, { tool: 'save_check' }, { tool: 'run_checks' }] });
+t = await tool(access, 'probe', { steps: [{ tool: 'request_backup', args: { reason: 'x' } }, { tool: 'run_checks' }] });
 ok(t.data.results.every((x) => !x.ok && /read-only/.test(x.saw)), 'a check can only use read-only tools');
-ok((await tool(access, 'save_check', { version: cv.version, line: 2, steps: good })).isError, 'covers part needs by_hand');
-ok((await tool(access, 'save_check', { version: cv.version, line: 2 })).isError, 'a check needs a result or steps');
-t = await tool(access, 'save_check', { version: cv.version, line: 2, steps: good, covers: 'part', by_hand: 'Look at it on a phone' });
-ok(t.data.saved.ok && t.data.saved.line === 2, 'save_check with steps runs them');
 t = await tool(access, 'run_checks');
-ok(t.data.ran === 1 && t.data.failed === 0, 'run_checks runs the kept checks');
-const line2 = (await tool(access, 'checklist', { version: cv.version })).data.versions[0].lines[1];
-ok(line2.claude.result === 'pass' && /Look at it on a phone/.test(line2.claude.note) && line2.person === null, "the result is Claude's mark, not the person's");
+ok(t.data.ran > 5 && t.data.failed === 0 && t.data.checks.every((c) => c.ok), 'run_checks runs them all');
 const approve = async (name, args) => {
   const q = (await tool(access, name, { ...args, reason: 'test' })).data.request;
   return (await nm.approve(q.id)).j.approval;
